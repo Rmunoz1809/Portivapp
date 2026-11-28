@@ -9,7 +9,7 @@
 <!-- Sello de la versión web. SUBIRLO en cada deploy (AAAAMMDD-HHMM): al entrar, la web compara
      el suyo con el publicado (2 KB por Range, sin caché) y, si hay uno más nuevo, se recarga una
      vez. GitHub Pages sirve con max-age=600 y antes se veía la versión vieja hasta 10 min. -->
-<meta name="pv-build" content="20261128-1806">
+<meta name="pv-build" content="20261128-1808">
 <script>
 (function(){
   var h = location.hostname;
@@ -25471,7 +25471,7 @@ function _pvExtPortfolioPaint(T){
     const v = document.getElementById('pvphExtV');
     v.textContent = `${_pvphMoney(sum)} (${_pvphPct(pct, 2)})`;
     v.className = 'perf-metric-val ' + _pvphTone(sum);
-    box.title = `Con el último precio en IEX de ${n} de ${hs.length} posiciones. El valor total usa el precio de la sesión regular.`;
+    box.title = `Con el último precio negociado (hasta 15 min de retraso) de ${n} de ${hs.length} posiciones. El valor total usa el precio de la sesión regular.`;
     box.hidden = false;
   } else box.hidden = true;
   PV_EXT.ensure(hs.map(h => h.ticker)).then(nv => { if (nv) _pvExtPortfolioPaint(typeof calcTotals === 'function' ? calcTotals() : T); }).catch(() => {});
@@ -25962,16 +25962,31 @@ async function _alpacaFetchRaw(path, timeoutMs = 12000){
 // La referencia es SIEMPRE el precio regular que ya usa la app (Finnhub `c`): en pre-market es
 // el cierre de ayer, en after-hours el cierre de hoy. El valor del portafolio NO cambia: el
 // ± extendido se enseña aparte, como hacen los brókers.
+// 28 nov 2026: IEX casi no opera fuera de la campana (NFLX no tuvo NI UN trade en IEX tras el
+// cierre del viernes 27) → además se pide `feed=delayed_sip` (todas las bolsas, 04:00–20:00, con
+// 15 min de retraso; el plan gratuito de Alpaca lo permite) y gana el trade más reciente de los dos.
+// Y los días de media sesión (viernes tras Acción de Gracias, 24 dic, 3 jul) la campana cierra a
+// las 13:00: el after-hours empieza ahí, no a las 16:00.
+// Minuto ET del cierre regular del día `ymd` ('YYYY-MM-DD'): 780 (13:00) en media sesión, si no 960.
+function _pvCierreMin(ymd){
+  try {
+    const [y, mo, d] = String(ymd).split('-').map(Number);
+    const wd = new Date(Date.UTC(y, mo - 1, d)).getUTCDay();
+    if (mo === 11 && wd === 5 && d >= 23 && d <= 29) return 780;          // viernes tras Thanksgiving
+    if ((mo === 12 && d === 24) || (mo === 7 && d === 3)) { if (wd >= 1 && wd <= 4) return 780; }
+  } catch(e){}
+  return 960;
+}
 const PV_EXT = {
   _c: {},          // SYM → { p, t (ms del trade), at (ms de la consulta) }
   TTL: 60e3,
-  // 'pre' (04:00–09:30 de un día hábil), 'post' (desde las 16:00 hasta el siguiente pre-market,
-  // incluidos noche, fin de semana y feriados) o null (sesión regular).
+  // 'pre' (04:00–09:30 de un día hábil), 'post' (desde el cierre —16:00, o 13:00 en media
+  // sesión— hasta el siguiente pre-market, incluidos noche, fin de semana y feriados) o null.
   session(){
     try {
       const now = new Date(), p = PORTIV_CHART._nyParts(now), m = p.h * 60 + p.mi;
       const habil = PORTIV_CHART._isTradingDate(now);
-      if (habil && m >= 570 && m < 960) return null;
+      if (habil && m >= 570 && m < _pvCierreMin(PORTIV_CHART._todayET())) return null;
       if (habil && m >= 240 && m < 570) return 'pre';
       return 'post';
     } catch(e){ return null; }
@@ -25993,18 +26008,24 @@ const PV_EXT = {
     for (let i = 0; i < need.length; i += 40) {
       const chunk = need.slice(i, i + 40), alias = {};
       chunk.forEach(s => { alias[_pvAlpacaSym(s)] = s; });
-      let d = null;
-      try { d = await _alpacaFetchRaw('/v2/stocks/snapshots?symbols=' + encodeURIComponent(Object.keys(alias).join(',')) + '&feed=iex', 9000); } catch(e){}
-      if (!d || typeof d !== 'object') { chunk.forEach(s => { this._c[s].at = now - this.TTL + 15e3; }); continue; }   // reintento en 15 s
-      const map = (d.snapshots && typeof d.snapshots === 'object') ? d.snapshots : d;
-      Object.keys(alias).forEach(a => {
-        const lt = map[a] && map[a].latestTrade;
-        const t = lt ? Date.parse(lt.t) : NaN;
-        if (lt && typeof lt.p === 'number' && lt.p > 0 && isFinite(t)) {
-          const s = alias[a], prev = this._c[s];
-          if (!prev || prev.p !== lt.p || prev.t !== t) nuevo = true;
-          this._c[s] = { p: lt.p, t, at: now };
-        }
+      const q = '/v2/stocks/snapshots?symbols=' + encodeURIComponent(Object.keys(alias).join(','));
+      const ds = await Promise.all(['iex', 'delayed_sip'].map(f => _alpacaFetchRaw(q + '&feed=' + f, 9000).catch(() => null)));
+      if (!ds.some(d => d && typeof d === 'object')) { chunk.forEach(s => { this._c[s].at = now - this.TTL + 15e3; }); continue; }   // reintento en 15 s
+      const best = {};   // alias → { p, t, src } con el trade más reciente de ambos feeds
+      ds.forEach((d, i) => {
+        if (!d || typeof d !== 'object') return;
+        const map = (d.snapshots && typeof d.snapshots === 'object') ? d.snapshots : d;
+        Object.keys(alias).forEach(a => {
+          const lt = map[a] && map[a].latestTrade;
+          const t = lt ? Date.parse(lt.t) : NaN;
+          if (lt && typeof lt.p === 'number' && lt.p > 0 && isFinite(t) && (!best[a] || t > best[a].t))
+            best[a] = { p: lt.p, t, src: i ? 'sip15' : 'iex' };
+        });
+      });
+      Object.keys(best).forEach(a => {
+        const s = alias[a], prev = this._c[s], b = best[a];
+        if (!prev || prev.p !== b.p || prev.t !== b.t) nuevo = true;
+        this._c[s] = { p: b.p, t: b.t, src: b.src, at: now };
       });
     }
     return nuevo;
@@ -26017,12 +26038,13 @@ const PV_EXT = {
     try {
       const sec = e.t / 1000, m = _pvNyMinOf(sec), day = _pvNyDayOf(sec);
       if (k === 'pre') { if (day !== PORTIV_CHART._todayET() || m < 240 || m >= 570) return null; }
-      else if (day !== PORTIV_CHART.sessionDay() || m < 960 || m >= 1200) return null;
+      // `>` y no `>=`: el trade del minuto del cierre suele ser la subasta de cierre, no after-hours.
+      else if (day !== PORTIV_CHART.sessionDay() || m <= _pvCierreMin(day) || m >= 1200) return null;
     } catch(err){ return null; }
     const chg = e.p - reg, pct = chg / reg * 100;
     if (!isFinite(pct) || Math.abs(pct) > 40) return null;   // trade suelto absurdo / otro ticker
     return { kind: k, label: k === 'pre' ? 'Pre-market' : 'After-hours', short: k === 'pre' ? 'Pre' : 'After',
-             price: e.p, chg, pct, t: e.t };
+             price: e.p, chg, pct, t: e.t, src: e.src || 'iex' };
   },
   // Texto de la cifra: «$182.40 +1.20%». Precios < $1 con 4 decimales.
   fmt(x){
@@ -26743,7 +26765,7 @@ function isExtendedHours() {
   const day = et.getDay();
   if (day === 0 || day === 6) return false;
   const mins = et.getHours() * 60 + et.getMinutes();
-  return (mins >= 240 && mins < 570) || (mins >= 960 && mins < 1200);
+  return (mins >= 240 && mins < 570) || (mins >= (typeof _pvCierreMin === "function" ? _pvCierreMin(`${et.getFullYear()}-${String(et.getMonth()+1).padStart(2,"0")}-${String(et.getDate()).padStart(2,"0")}`) : 960) && mins < 1200);
 }
 // Market just closed (16:30–17:00 ET) → trigger EOD snapshot
 function _justClosed() {
@@ -28148,7 +28170,7 @@ function _pvExtResearchPaint(ticker, price){
     if (!x) { el.hidden = true; el.innerHTML = ''; return; }
     const f = PV_EXT.fmt(x);
     el.innerHTML = `<span class="ra-ext-k">${x.label}</span> <b>${f.px}</b> <span class="ra-ext-v ${f.cls}">${f.pct}</span>`;
-    el.title = `${x.label}: último precio en IEX a las ${PV_EXT.hora(x)}. El precio grande es el de la sesión regular.`;
+    el.title = `${x.label}: último precio negociado a las ${PV_EXT.hora(x)}${x.src === "sip15" ? " (15 min de retraso)" : ""}. El precio grande es el de la sesión regular.`;
     el.hidden = false;
   };
   pinta();
@@ -37320,7 +37342,7 @@ function _wlExtTxt(t, reg) {
     const x = PV_EXT.info(t, reg);
     if (!x) return '';
     const f = PV_EXT.fmt(x);
-    return `<small class="pwl-ext" title="${x.label} · ${pvEsc(PV_EXT.hora(x))} (IEX)">${x.short} <b>${f.px}</b> <span class="${f.cls}">${f.pct}</span></small>`;
+    return `<small class="pwl-ext" title="${x.label} · ${pvEsc(PV_EXT.hora(x))}${x.src === "sip15" ? " · 15 min de retraso" : ""}">${x.short} <b>${f.px}</b> <span class="${f.cls}">${f.pct}</span></small>`;
   } catch(e) { return ''; }
 }
 function _wlQuote(t) {
