@@ -489,7 +489,8 @@ export async function ownedAccounts(
   userId: string,
   accts: any[],
   loadConns?: (() => Promise<any[]>) | any[] | null,
-): Promise<{ owned: any[]; foreign: any[] }> {
+  opts?: { claim?: boolean },
+): Promise<{ owned: any[]; foreign: any[]; claimed?: number }> {
   if (!Array.isArray(accts) || accts.length === 0) return { owned: Array.isArray(accts) ? accts : [], foreign: [] };
   try {
     const keys = await Promise.all(accts.map((a) => brokerAccountKey(a)));
@@ -553,6 +554,17 @@ export async function ownedAccounts(
         continue;
       }
       if (r.user_id === userId) { owned.push(a); continue; }
+      // 28 nov 2026: RECONEXIÓN EXPLÍCITA. El usuario acaba de volver del portal de su bróker
+      // (se identificó con su usuario y contraseña del bróker y marcó sus cuentas) desde ESTA
+      // cuenta de Portiv: lo que su conexión lista ahora es lo que él eligió aquí. Gana sobre la
+      // regla de «la copia más vieja», que dejaba la cuenta atada para siempre a la otra cuenta
+      // de Portiv: cada reconexión crea una copia NUEVA, que nunca es más vieja, así que
+      // «Reintentar» no servía de nada y el aviso de foreignOnly volvía siempre.
+      if (opts?.claim) {
+        steals.push({ key: k, created });
+        owned.push(a);
+        continue;
+      }
       const theirs = Date.parse(r.account_created ?? "");
       if (Number.isFinite(mine) && Number.isFinite(theirs) && mine < theirs - OWN_EARLIER_MS) {
         steals.push({ key: k, created });
@@ -593,7 +605,10 @@ export async function ownedAccounts(
     if (foreign.length) {
       console.warn(`[snaptrade] ${foreign.length}/${accts.length} cuenta(s) de otra cuenta de Portiv ocultada(s) a ${userId}`);
     }
-    return { owned, foreign };
+    if (opts?.claim && steals.length) {
+      console.warn(`[snaptrade] reconexión explícita: ${steals.length} cuenta(s) recuperada(s) por ${userId}`);
+    }
+    return { owned, foreign, claimed: opts?.claim ? steals.length : 0 };
   } catch (e: any) {
     console.warn("[snaptrade] dueños de cuentas no disponibles (¿migración sin aplicar?) → sin filtrar:",
       String(e?.message ?? e).slice(0, 160));

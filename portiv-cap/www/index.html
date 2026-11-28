@@ -9,7 +9,7 @@
 <!-- Sello de la versión web. SUBIRLO en cada deploy (AAAAMMDD-HHMM): al entrar, la web compara
      el suyo con el publicado (2 KB por Range, sin caché) y, si hay uno más nuevo, se recarga una
      vez. GitHub Pages sirve con max-age=600 y antes se veía la versión vieja hasta 10 min. -->
-<meta name="pv-build" content="20261123-1102">
+<meta name="pv-build" content="20261128-1806">
 <script>
 (function(){
   var h = location.hostname;
@@ -54025,7 +54025,13 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
     // `force` = el usuario pulsó "Sincronizar ahora". Salta nuestra caché de 60 min y, si
     // los datos del broker son viejos, el servidor le pide a SnapTrade una sincronización
     // real (limitada a 1 cada 30 min por usuario porque SnapTrade la factura).
-    return stCall('snaptrade-refresh', opts.force ? { force:true } : {}).then(function(j){
+    // `claim`: acaba de volver del portal del bróker (reconexión explícita desde esta cuenta de
+    // Portiv). El servidor le devuelve las cuentas que marcó aunque otra cuenta de Portiv las
+    // tuviera; sin esto «Reintentar» del aviso foreignOnly no servía (28 nov 2026).
+    var _body = {}; if(opts.force) _body.force = true; if(window._snapClaim) _body.claim = true;
+    return stCall('snaptrade-refresh', _body).then(function(j){
+      // La reclamación se hace una vez, cuando el servidor ya pudo leer las cuentas.
+      if(window._snapClaim && j && j.connected && !j.syncing) window._snapClaim = false;
       if(!j || !j.connected){
         // `unavailable` = la consulta a SnapTrade falló (429/5xx/timeout); NO significa que no
         // haya broker. Antes esto caía en el mismo saco que "nunca conectó": se borraba
@@ -55194,6 +55200,12 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
     var url = location.search || '';
     var returned = pending || /snaptrade|success|brokerage/i.test(url);
     try{ localStorage.removeItem('pv_snap_pending'); }catch(e){}
+    // Volvió del portal sin un error explícito → reconexión desde ESTA cuenta de Portiv: el
+    // primer refresh reclama las cuentas que el usuario marcó en su bróker (ver snapRefresh).
+    try{
+      var _st = (url.match(/[?&]status=([^&]*)/i) || [])[1];
+      if(returned && (!_st || /success/i.test(_st))) window._snapClaim = true;
+    }catch(e){}
     // ¿Volvió del alta de Interactive Brokers? Se lee y se borra ya: la hoja «Trayendo tus
     // datos» sale UNA vez, cuando el primer refresh confirma que la conexión existe.
     var _ibkrAt = 0; try{ _ibkrAt = +localStorage.getItem('pv_snap_pending_ibkr') || 0; localStorage.removeItem('pv_snap_pending_ibkr'); }catch(e){}

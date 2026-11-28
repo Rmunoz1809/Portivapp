@@ -139,6 +139,10 @@ Deno.serve(async (req) => {
 
     const userId = await requireUser(req, admin, body?.userId);
     const force = body?.force === true;   // el usuario pulsó "Sincronizar ahora"
+    // `claim` = el cliente acaba de volver del portal de SnapTrade (reconexión explícita desde
+    // esta cuenta de Portiv). Las cuentas que su conexión liste pasan a ser suyas aunque otra
+    // cuenta de Portiv las tuviera (ver ownedAccounts). Salta la caché: hay que leer en vivo.
+    const claim = body?.claim === true;
     let entitled = await isEntitled(admin, userId);
     const profile = await loadProfile(admin, userId);
     const reason = profile?.snaptrade_disconnected_reason ?? null;
@@ -231,7 +235,7 @@ Deno.serve(async (req) => {
     // `force` = el usuario pulsó el botón. Servirle la caché entonces era exactamente el
     // bug del que se quejaba: pulsar "Actualizar" no movía una sola cifra durante una hora
     // aunque su broker ya tuviera la operación.
-    if (!force && fresh && !brokenFlagged && ownCache(profile.snaptrade_holdings) != null) {
+    if (!force && !claim && fresh && !brokenFlagged && ownCache(profile.snaptrade_holdings) != null) {
       return jsonResponse(req, {
         connected: true,
         broken: !!profile.snaptrade_connection_broken,
@@ -433,7 +437,7 @@ Deno.serve(async (req) => {
     // Mismo login de bróker conectado en dos cuentas de Portiv, cada una con su cuenta del
     // bróker: al conectar la segunda, el bróker empieza a darle también la otra a la primera.
     // Esas cuentas no se leen, no se suman y no se guardan aquí.
-    const own = await ownedAccounts(admin, userId, accts, conns);
+    const own = await ownedAccounts(admin, userId, accts, conns, { claim });
     const foreignAccounts = own.foreign.length;
     accts = own.owned;
     if (foreignAccounts > 0 && accts.length === 0) {
