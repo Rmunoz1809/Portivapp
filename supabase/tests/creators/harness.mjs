@@ -47,6 +47,13 @@ create table public.subscription_events (
   processed_at timestamptz not null default now()
 );
 alter table public.subscription_events enable row level security;
+-- Versión mínima de la real (20261103120000): grant manual o fila activa y vigente.
+create function public.has_active_entitlement(uid uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.access_grants g where g.user_id = uid)
+      or exists (select 1 from public.subscriptions s where s.user_id = uid and s.entitlement_active
+                   and (s.expires_at is null or s.expires_at > now()))
+$$;
 `;
 
 export async function freshDb({ withLegacy = true } = {}) {
@@ -60,6 +67,7 @@ export async function freshDb({ withLegacy = true } = {}) {
   }
   await db.exec(readFileSync(path.join(MIG, '20261123120000_creadores_v2.sql'), 'utf8'));
   await db.exec(readFileSync(path.join(MIG, '20261123130000_creadores_v2_cierre.sql'), 'utf8'));
+  await db.exec(readFileSync(path.join(MIG, '20261129120000_creadores_canje_en_app.sql'), 'utf8'));
   return db;
 }
 

@@ -9,7 +9,7 @@
 <!-- Sello de la versión web. SUBIRLO en cada deploy (AAAAMMDD-HHMM): al entrar, la web compara
      el suyo con el publicado (2 KB por Range, sin caché) y, si hay uno más nuevo, se recarga una
      vez. GitHub Pages sirve con max-age=600 y antes se veía la versión vieja hasta 10 min. -->
-<meta name="pv-build" content="20261129-1216">
+<meta name="pv-build" content="20261129-1225">
 <script>
 (function(){
   var h = location.hostname;
@@ -47499,17 +47499,13 @@ html body #pvProWall .pvw-code-in:focus { border-color:var(--w-navy); }
       +       '<button type="button" class="pvw-link" data-pvw="privacy">Privacidad</button>'
       +       (WEB ? '<span class="pvw-dot" aria-hidden="true">·</span><button type="button" class="pvw-link" data-pvw="refunds">Reembolsos</button>' : '')
       +     '</div>'
-      // Código de creador. App: el botón abre la página de canje de la App Store (ahí se escribe el código);
-      // el texto se pinta en paintCode() cuando se sabe si aún tiene la prueba de 14 días. Web: se
-      // escribe aquí y se abre el canje de la App Store con el código ya puesto (ver redeem()).
-      +     (WEB
-      ?       '<div class="pvw-code pvw-code-web" hidden><p class="pvw-code-t"><b>¿Tienes el código de un creador?</b>'
-      +       'Escríbelo y canjéalo en la App Store: te da 7 días gratis más de Portiv Pro.</p>'
+      // Código de creador (29 nov 2026): se escribe AQUÍ y se canjea sin salir de Portiv, en la
+      // app y en la web (ver redeem() → Edge Function creators-redeem).
+      +     '<div class="pvw-code pvw-code-web" hidden><p class="pvw-code-t"><b>¿Tienes el código de un creador?</b>'
+      +       'Escríbelo aquí y obtén 7 días gratis de Portiv Pro.</p>'
       +       '<div class="pvw-code-row"><input type="text" class="pvw-code-in" maxlength="64" placeholder="Código" aria-label="Código de creador"'
       +       ' autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go">'
       +       '<button type="button" class="pvw-code-b" data-pvw="code">Canjear</button></div></div>'
-      :       '<div class="pvw-code" hidden><p class="pvw-code-t"></p>'
-      +       '<button type="button" class="pvw-code-b" data-pvw="code">Canjear código</button></div>')
       +   '</div>'
       + '</div>';
     document.body.appendChild(w);
@@ -47580,21 +47576,13 @@ html body #pvProWall .pvw-code-in:focus { border-color:var(--w-navy); }
     function setPlans(html, one){
       for (var i = 0; i < plansEls.length; i++) { plansEls[i].innerHTML = html; plansEls[i].classList.toggle('pvw-one', !!one); }
     }
-    // Tarjeta del código de creador. El código (Offer Code de Apple, plan mensual) se SUMA a la
-    // prueba de 14 días solo si el usuario aún tiene derecho a ella; si ya la usó, el código le
-    // da su semana gratis sin prometerle «más días a tu prueba».
-    var codeBox = w.querySelector('.pvw-code'), codeT = w.querySelector('.pvw-code-t'), codeBtn = w.querySelector('.pvw-code-b');
+    // Tarjeta del código de creador: 7 días de Portiv Pro al instante (promocional de RevenueCat).
+    // No depende de los planes de la tienda, así que se ve también mientras cargan.
+    var codeBox = w.querySelector('.pvw-code'), codeBtn = w.querySelector('.pvw-code-b');
     var codeIn = w.querySelector('.pvw-code-in');
     if (codeIn) codeIn.addEventListener('keydown', function(e){ if (e.key === 'Enter') { e.preventDefault(); redeem(); } });
-    function paintCode(){
-      if (!codeBox) return;
-      if (WEB) { codeBox.hidden = false; return; }   // en la web el texto es fijo y no depende de los planes
-      if (st.phase !== 'ready') { codeBox.hidden = true; return; }
-      codeT.innerHTML = trialOf('monthly')
-        ? '<b>¿Tienes el código de un creador?</b>Canjéalo y suma 7 días gratis más a tu prueba.'
-        : '<b>¿Tienes el código de un creador?</b>Canjéalo para activar su semana gratis.';
-      codeBox.hidden = false;
-    }
+    if (codeIn) codeIn.addEventListener('input', function(){ if (!st.busy && msgEl.classList.contains('err')) msg(''); });
+    function paintCode(){ if (codeBox) codeBox.hidden = false; }
     function render(){
       paintCode();
       spin.hidden = true; ctaOk.hidden = true; cta.classList.remove('ok');
@@ -47647,6 +47635,7 @@ html body #pvProWall .pvw-code-in:focus { border-color:var(--w-navy); }
       w.classList.toggle('pvw-busy', st.busy);
       xBtn.disabled = st.busy; restoreBtn.disabled = st.busy;
       if (codeBtn) codeBtn.disabled = st.busy;
+      if (codeIn) codeIn.disabled = st.busy;
       restoreBtn.textContent = kind === 'restore' ? 'Restaurando…' : 'Restaurar compras';
       if (kind === 'buy') { cta.disabled = true; spin.hidden = false; ctaT.textContent = 'Procesando…'; }
       else if (kind) cta.disabled = true;
@@ -47744,55 +47733,59 @@ html body #pvProWall .pvw-code-in:focus { border-color:var(--w-navy); }
         setBusy(null); msg('No se pudo restaurar. Revisa tu conexión y vuelve a intentarlo.', true);
       });
     }
-    // Código de creador (Offer Code de Apple). iPhone/iPad: hoja de canje de Apple. Mac: página de
-    // canje de la App Store. Al volver, si el canje dio Portiv Pro, el muro se cierra como una compra.
-    var REDEEM_URL = 'https://apps.apple.com/redeem?ctx=offercodes&id=6789933095';
-    // Web: el código escrito va en la URL de canje (&code=), así la App Store lo trae ya puesto.
-    // En Mac abre la App Store y en iPhone/iPad la hoja de canje; el usuario confirma con su
-    // Apple ID. La comisión del creador sale de ese canje (RevenueCat), no de lo que se escriba aquí.
-    function redeemWeb(){
+    // Código de creador (29 nov 2026): se escribe en el muro y se canjea SIN SALIR de Portiv
+    // (iPhone, iPad, Mac y web). Edge Function creators-redeem: valida el código, da 7 días de
+    // Portiv Pro (promocional de RevenueCat) y atribuye el usuario al creador para su comisión.
+    // Si sale bien, el muro se cierra igual que tras una compra (done → _pvConfirmTrial, que
+    // espera el entitlement con entitlement-sync y sigue con la conexión del broker).
+    var CODE_ERR = {
+      invalid: 'Ese código no existe o ya no está activo. Revísalo e inténtalo de nuevo.',
+      already_redeemed: 'Ya canjeaste un código de creador en esta cuenta.',
+      already_pro: 'Ya tienes Portiv Pro activo.',
+      already_customer: 'Los códigos de creador son para cuentas nuevas; esta cuenta ya tuvo una suscripción.'
+    };
+    function redeem(){
+      if (st.busy) return;
       var code = String(codeIn && codeIn.value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
       if (codeIn) codeIn.value = code;
       if (!code) { msg('Escribe el código del creador.', true); try { codeIn.focus(); } catch(e){} return; }
-      var url = REDEEM_URL + '&code=' + encodeURIComponent(code);
-      var win = null;
-      try { win = window.open(url, '_blank', 'noopener'); } catch(e){}
-      if (!win) { try { window.location.href = url; } catch(e){} }
-      msg('Canjea ' + code + ' en la App Store con tu Apple ID. Luego entra a la app de Portiv con esta misma cuenta y Portiv Pro se activa también aquí.', false);
-      watchRedeem();
-    }
-    // App (iPhone, iPad y Mac): página oficial de canje de la App Store. La hoja de StoreKit 1
-    // (Purchases.presentCodeRedemptionSheet) no aparecía en iPad ni en el simulador y no daba
-    // error, así que el botón quedaba muerto (29 nov 2026). En una URL externa Capacitor sale a la
-    // App Store (UIApplication.open) sin mover el WebView; al volver, watchRedeem cierra el muro.
-    function redeem(){
-      if (st.busy) return;
+      if (typeof window.stCall !== 'function') { msg('No pudimos canjear el código. Vuelve a intentarlo en un momento.', true); return; }
       msg('');
-      if (WEB) { redeemWeb(); return; }
-      try { window.location.href = REDEEM_URL; }
-      catch(e){ msg('No pudimos abrir el canje de códigos. Vuelve a intentarlo en un momento.', true); return; }
-      msg('Escribe el código del creador en la App Store. Al volver a Portiv, Portiv Pro se activa solo.', false);
-      if (!st.iap) getIap().catch(function(){});
-      watchRedeem();
+      try { codeIn.blur(); } catch(e){}
+      setBusy('code');
+      if (codeBtn) codeBtn.textContent = 'Canjeando…';
+      window.stCall('creators-redeem', { code: code }).then(function(r){
+        if (st.closing) return;
+        if (codeBtn) codeBtn.textContent = 'Canjear';
+        if (!r || !r.ok) {
+          setBusy(null);
+          msg(CODE_ERR[r && r.error] || 'No pudimos canjear el código. Vuelve a intentarlo en un momento.', true);
+          return;
+        }
+        // App: que el SDK de RevenueCat vea ya el promocional (si no, su caché tarda minutos).
+        try {
+          var P2 = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Purchases;
+          if (P2 && typeof P2.invalidateCustomerInfoCache === 'function') {
+            Promise.resolve(P2.invalidateCustomerInfoCache()).then(function(){
+              var x = st.iap; if (x && typeof x.refresh === 'function') x.refresh();
+            }).catch(function(){});
+          }
+        } catch(e){}
+        done(false, 'Código canjeado: 7 días de Portiv Pro');
+      }, function(e){
+        if (st.closing) return;
+        if (codeBtn) codeBtn.textContent = 'Canjear';
+        setBusy(null);
+        msg(e && e.offline ? e.message : 'No pudimos canjear el código. Vuelve a intentarlo en un momento.', true);
+      });
     }
-    var redeemTimer = null;
-    function watchRedeem(){
-      if (redeemTimer) clearInterval(redeemTimer);
-      var n = 0;
-      redeemTimer = setInterval(function(){
-        n++;
-        if (st.closing || n > 120) { clearInterval(redeemTimer); redeemTimer = null; return; }
-        var x = st.iap;
-        if (!x) return;
-        if (n % 4 === 0 && typeof x.refresh === 'function') { try { x.refresh(); } catch(e){} }
-        if (typeof x.isPro === 'function' && x.isPro()) { clearInterval(redeemTimer); redeemTimer = null; done(false); }
-      }, 2500);
-    }
-    function done(restored){
+    function done(restored, label){
       st.busy = true; w.classList.add('pvw-busy');
       xBtn.disabled = true; restoreBtn.disabled = true; msg('');
+      if (codeBtn) codeBtn.disabled = true;
+      if (codeIn) codeIn.disabled = true;
       cta.disabled = true; cta.classList.add('ok'); spin.hidden = true; ctaOk.hidden = false;
-      ctaT.textContent = restored ? 'Portiv Pro restaurado' : 'Listo, ya tienes Portiv Pro';
+      ctaT.textContent = label || (restored ? 'Portiv Pro restaurado' : 'Listo, ya tienes Portiv Pro');
       setTimeout(function(){
         close('done');
         // Pantalla "Conectando…" llena (nunca vacía) y, con la hoja de StoreKit ya cerrada,
