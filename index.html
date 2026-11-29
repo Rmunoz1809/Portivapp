@@ -9,7 +9,7 @@
 <!-- Sello de la versión web. SUBIRLO en cada deploy (AAAAMMDD-HHMM): al entrar, la web compara
      el suyo con el publicado (2 KB por Range, sin caché) y, si hay uno más nuevo, se recarga una
      vez. GitHub Pages sirve con max-age=600 y antes se veía la versión vieja hasta 10 min. -->
-<meta name="pv-build" content="20261129-1150">
+<meta name="pv-build" content="20261129-1158">
 <script>
 (function(){
   var h = location.hostname;
@@ -44398,6 +44398,7 @@ if (document.readyState === 'loading') {
       var em = (u.email || '').toLowerCase();
       if (['rafaelmunozanselmi@icloud.com', 'rafa10pro3@gmail.com', 'review@portivapp01.com'].indexOf(em) >= 0) return false;
       var md = u.user_metadata || {};
+      if (md.pv_admin_created === true) return false;   // la creamos nosotros (influencer): puede entrar aquí
       var created = Date.parse(u.created_at || ''), last = Date.parse(u.last_sign_in_at || u.created_at || '');
       var fresh = Number.isFinite(created) && (Date.now() - created) < 10 * 60000 && Math.abs(last - created) < 120000;
       if (!fresh && md.pv_web_signup_blocked !== true) return false;
@@ -45160,6 +45161,9 @@ if (document.readyState === 'loading') {
     // Email de la sesión en global: _pvIsDemoAccount() se consulta desde onclick
     // (síncrono) y no puede ir a preguntarle a Supabase en ese momento.
     try { window._PV_USER_EMAIL = ((s.user && s.user.email) || '').toLowerCase(); } catch(e){}
+    // Cuenta creada por nosotros (influencer) con contraseña temporal: _pvMaybeShowQuiz abre
+    // antes la pantalla «Crea tu contraseña» (#pvPwGate), que al guardar quita la marca.
+    try { window._PV_MUST_CHANGE_PW = !!(s.user && s.user.user_metadata && s.user.user_metadata.pv_must_change_password === true); } catch(e){}
     // Cuenta de demo/review → perfil de inversionista sembrado, para entrar
     // directo a la gráfica sin pasar por el cuestionario.
     try { if (window._pvIsDemoAccount && window._pvIsDemoAccount() && typeof window._pvSeedDemoProfile === 'function') window._pvSeedDemoProfile(); } catch(e){}
@@ -49492,6 +49496,12 @@ html body #pvProWall .pvw-code-in:focus { border-color:var(--w-navy); }
   // Mostrar el quiz automáticamente si el usuario aún no tiene perfil.
   window._pvMaybeShowQuiz = function(){
     try {
+      // Cuenta de influencer con contraseña temporal: primero la contraseña nueva; al
+      // guardarla se vuelve a pasar por aquí (ya sin la marca) y sigue lo de siempre.
+      if (window._PV_MUST_CHANGE_PW === true && typeof window._pvPwChangeGate === 'function') {
+        window._pvPwChangeGate(function(){ window._pvMaybeShowQuiz(); });
+        return;
+      }
       // Demo/review: perfil sembrado y directo a la gráfica.
       if (window._pvIsDemoAccount && window._pvIsDemoAccount()) {
         try { window._pvSeedDemoProfile(); } catch(e){}
@@ -49513,6 +49523,367 @@ html body #pvProWall .pvw-code-in:focus { border-color:var(--w-navy); }
       }
     } catch(e){}
   };
+})();
+</script>
+<!-- ═══════════════ CONTRASEÑA NUEVA OBLIGATORIA (#pvPwGate) — 29 nov 2026 ═══════════════
+     Cuentas que creamos nosotros para influencers (panel /creadores/admin.html → «Cuenta en la
+     app», Edge Function creators-admin action 'app_account'): llevan una contraseña temporal y
+     user_metadata.pv_must_change_password = true. Al entrar por primera vez, ANTES de las
+     diapositivas y del cuestionario, esta pantalla pide una contraseña nueva; al guardarla
+     (updateUser: password + quita la marca) sigue al cuestionario sin que se vea la app detrás.
+     Lenguaje del cuestionario: fondo #eef1f8, tarjeta blanca con filo #e2e7f0, radio 30, tinta
+     navy #0b1c30, Manrope, sin sombras ni degradados. Movimiento con la curva de la app
+     (.22,1,.36,1); con movimiento reducido todo aparece sin desplazarse. -->
+<style id="pvPwGateCss">
+#pvPwGate {
+  --pg-bg:#eef1f8; --pg-card:#fff; --pg-line:#e2e7f0; --pg-line-hi:#cfd7e3;
+  --pg-ink:#0b1c30; --pg-slate:#33475f; --pg-muted:#7a879b; --pg-tint:#f3f6fb;
+  --pg-green:#0f8a5f; --pg-amber:#c27a00; --pg-red:#c62828; --pg-red-bg:#fff5f3; --pg-red-line:#f4d5d0;
+  --pg-ease:cubic-bezier(.22,1,.36,1);
+  position:fixed; inset:0; z-index:12600; display:none; align-items:flex-start; justify-content:center;
+  background:var(--pg-bg); color:var(--pg-ink); font-family:var(--font); -webkit-font-smoothing:antialiased;
+  padding:calc(24px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));
+  overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:none;
+}
+#pvPwGate.open { display:flex; }
+#pvPwGate * { box-sizing:border-box; }
+#pvPwGate .pg-card {
+  position:relative; width:100%; max-width:460px; margin:auto; background:var(--pg-card);
+  border:1px solid var(--pg-line); border-radius:30px; padding:28px 28px 22px; overflow:hidden;
+}
+#pvPwGate .pg-brand { display:flex; align-items:center; gap:10px; margin:0 0 22px; }
+#pvPwGate .pg-brand svg { display:block; border-radius:8px; }
+#pvPwGate .pg-brand span { font-size:15px; font-weight:800; letter-spacing:-.01em; }
+/* Candado: el arco sube un poco al aparecer (se «abre» para la contraseña nueva) y baja al guardar. */
+#pvPwGate .pg-lock {
+  width:56px; height:56px; border-radius:18px; background:var(--pg-tint); border:1px solid var(--pg-line);
+  display:flex; align-items:center; justify-content:center; margin:0 0 16px;
+}
+#pvPwGate .pg-lock svg { overflow:visible; }
+#pvPwGate .pg-shackle { transform-box:fill-box; transform-origin:50% 100%; transition:transform .5s var(--pg-ease); }
+#pvPwGate .pg-lock.up .pg-shackle { transform:translateY(-3px); }
+#pvPwGate h1 { margin:0 0 8px; font-size:24px; font-weight:800; line-height:1.2; letter-spacing:-.02em; color:var(--pg-ink); }
+#pvPwGate .pg-sub { margin:0 0 22px; font-size:15px; line-height:1.5; color:var(--pg-slate); }
+#pvPwGate .pg-field { margin:0 0 14px; }
+#pvPwGate label { display:block; margin:0 0 7px; font-size:13px; font-weight:700; color:var(--pg-slate); }
+#pvPwGate .pg-in { position:relative; }
+#pvPwGate input {
+  width:100%; height:52px; padding:0 52px 0 16px; border-radius:16px; border:1px solid var(--pg-line);
+  background:var(--pg-tint); color:var(--pg-ink); font:600 16px/1 var(--font); letter-spacing:.01em;
+  outline:none; -webkit-appearance:none; appearance:none;
+  transition:border-color .2s var(--pg-ease), background-color .2s var(--pg-ease), box-shadow .2s var(--pg-ease);
+}
+#pvPwGate input::placeholder { color:#a3aebf; font-weight:500; }
+#pvPwGate input:focus { border-color:var(--pg-ink); background:#fff; box-shadow:0 0 0 4px rgba(11,28,48,.07); }
+#pvPwGate .pg-field.bad input { border-color:var(--pg-red); background:var(--pg-red-bg); }
+#pvPwGate .pg-eye {
+  position:absolute; right:6px; top:6px; width:40px; height:40px; border:0; border-radius:12px; background:transparent;
+  color:var(--pg-muted); display:flex; align-items:center; justify-content:center; cursor:pointer;
+  -webkit-tap-highlight-color:transparent; transition:color .2s, background-color .2s, transform .15s var(--pg-ease);
+}
+#pvPwGate .pg-eye:hover { color:var(--pg-ink); background:rgba(11,28,48,.05); }
+#pvPwGate .pg-eye:active { transform:scale(.9); }
+#pvPwGate .pg-eye .pg-slash { stroke-dasharray:24; stroke-dashoffset:0; transition:stroke-dashoffset .3s var(--pg-ease); }
+#pvPwGate .pg-eye[aria-pressed="true"] .pg-slash { stroke-dashoffset:24; }
+/* Medidor: cuatro tramos que se llenan con el color de la fuerza. */
+#pvPwGate .pg-meter { display:flex; align-items:center; gap:10px; margin:10px 0 0; }
+#pvPwGate .pg-bars { flex:1; display:grid; grid-template-columns:repeat(4,1fr); gap:5px; }
+#pvPwGate .pg-bars i { position:relative; display:block; height:5px; border-radius:999px; background:var(--pg-line); overflow:hidden; }
+#pvPwGate .pg-bars i::after {
+  content:''; position:absolute; inset:0; border-radius:inherit; background:var(--pg-c, var(--pg-ink));
+  transform:scaleX(0); transform-origin:left center; transition:transform .38s var(--pg-ease), background-color .3s;
+}
+#pvPwGate .pg-bars i.on::after { transform:scaleX(1); }
+#pvPwGate .pg-bars i:nth-child(2)::after { transition-delay:.04s; }
+#pvPwGate .pg-bars i:nth-child(3)::after { transition-delay:.08s; }
+#pvPwGate .pg-bars i:nth-child(4)::after { transition-delay:.12s; }
+#pvPwGate .pg-strength { min-width:64px; text-align:right; font-size:12px; font-weight:700; color:var(--pg-c, var(--pg-muted)); transition:color .3s; }
+/* Requisitos: el círculo se llena y la palomita se dibuja al cumplirse. */
+#pvPwGate .pg-reqs { list-style:none; margin:4px 0 18px; padding:0; display:grid; gap:8px; }
+#pvPwGate .pg-reqs li { display:flex; align-items:center; gap:10px; font-size:13.5px; font-weight:600; color:var(--pg-muted); transition:color .25s var(--pg-ease); }
+#pvPwGate .pg-reqs li svg { flex:0 0 auto; }
+#pvPwGate .pg-reqs .pg-dot { fill:transparent; stroke:var(--pg-line-hi); stroke-width:1.6; transition:fill .25s var(--pg-ease), stroke .25s var(--pg-ease); }
+#pvPwGate .pg-reqs .pg-tick { fill:none; stroke:#fff; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; stroke-dasharray:12; stroke-dashoffset:12; transition:stroke-dashoffset .3s var(--pg-ease) .08s; }
+#pvPwGate .pg-reqs li.ok { color:var(--pg-ink); }
+#pvPwGate .pg-reqs li.ok .pg-dot { fill:var(--pg-green); stroke:var(--pg-green); }
+#pvPwGate .pg-reqs li.ok .pg-tick { stroke-dashoffset:0; }
+#pvPwGate .pg-reqs li.ok svg { animation:pgPop .34s var(--pg-ease); }
+@keyframes pgPop { 0% { transform:scale(.7); } 60% { transform:scale(1.12); } 100% { transform:scale(1); } }
+#pvPwGate .pg-msg {
+  display:none; margin:0 0 14px; padding:11px 14px; border-radius:14px; font-size:13.5px; font-weight:600; line-height:1.4;
+  color:var(--pg-red); background:var(--pg-red-bg); border:1px solid var(--pg-red-line);
+}
+#pvPwGate .pg-msg.show { display:block; animation:pgDrop .32s var(--pg-ease); }
+@keyframes pgDrop { from { opacity:0; transform:translateY(-6px); } to { opacity:1; transform:none; } }
+#pvPwGate .pg-btn {
+  position:relative; width:100%; height:54px; border:0; border-radius:999px; background:var(--pg-ink); color:#fff;
+  font:800 16px/1 var(--font); letter-spacing:-.01em; cursor:pointer; -webkit-tap-highlight-color:transparent;
+  transition:background-color .25s var(--pg-ease), color .25s var(--pg-ease), transform .15s var(--pg-ease);
+}
+#pvPwGate .pg-btn:active:not(:disabled) { transform:scale(.97); }
+#pvPwGate .pg-btn:disabled { background:#c9d2df; cursor:default; }
+#pvPwGate .pg-btn .pg-spin {
+  display:none; width:22px; height:22px; margin:0 auto; border-radius:50%;
+  border:2.5px solid rgba(255,255,255,.35); border-top-color:#fff; animation:pgSpin .7s linear infinite;
+}
+#pvPwGate .pg-btn.busy { background:var(--pg-ink); }
+#pvPwGate .pg-btn.busy .pg-lbl { display:none; }
+#pvPwGate .pg-btn.busy .pg-spin { display:block; }
+@keyframes pgSpin { to { transform:rotate(360deg); } }
+#pvPwGate .pg-out {
+  display:block; margin:14px auto 0; padding:8px 12px; border:0; background:none; color:var(--pg-muted);
+  font:700 13px/1 var(--font); cursor:pointer; border-radius:10px; -webkit-tap-highlight-color:transparent;
+}
+#pvPwGate .pg-out:hover { color:var(--pg-ink); }
+#pvPwGate .pg-btn:focus-visible, #pvPwGate .pg-out:focus-visible, #pvPwGate .pg-eye:focus-visible { outline:2px solid var(--pg-ink); outline-offset:2px; }
+#pvPwGate .pg-shake { animation:pgShake .42s var(--pg-ease); }
+@keyframes pgShake { 0%,100% { transform:none; } 20% { transform:translateX(-8px); } 40% { transform:translateX(7px); } 60% { transform:translateX(-4px); } 80% { transform:translateX(2px); } }
+/* Hecho: círculo que se traza, palomita y texto. */
+#pvPwGate .pg-done { display:none; flex-direction:column; align-items:center; text-align:center; padding:26px 0 18px; }
+#pvPwGate .pg-card.is-done .pg-form { display:none; }
+#pvPwGate .pg-card.is-done .pg-done { display:flex; }
+#pvPwGate .pg-ring { fill:none; stroke:var(--pg-green); stroke-width:3; stroke-linecap:round; stroke-dasharray:164; stroke-dashoffset:164; transform:rotate(-90deg); transform-origin:50% 50%; }
+#pvPwGate .pg-check { fill:none; stroke:var(--pg-green); stroke-width:3.4; stroke-linecap:round; stroke-linejoin:round; stroke-dasharray:36; stroke-dashoffset:36; }
+#pvPwGate .pg-card.is-done .pg-ring { animation:pgDraw .6s var(--pg-ease) forwards; }
+#pvPwGate .pg-card.is-done .pg-check { animation:pgDraw .38s var(--pg-ease) .42s forwards; }
+@keyframes pgDraw { to { stroke-dashoffset:0; } }
+#pvPwGate .pg-done h2 { margin:18px 0 6px; font-size:22px; font-weight:800; letter-spacing:-.02em; }
+#pvPwGate .pg-done p { margin:0; font-size:15px; line-height:1.5; color:var(--pg-slate); max-width:300px; }
+@media (max-width:600px){
+  #pvPwGate { padding:calc(12px + env(safe-area-inset-top)) 14px calc(12px + env(safe-area-inset-bottom)); }
+  #pvPwGate .pg-card { padding:24px 20px 18px; border-radius:28px; }
+  #pvPwGate h1 { font-size:22px; }
+}
+@media (max-height:640px){
+  #pvPwGate .pg-lock { width:46px; height:46px; border-radius:15px; margin-bottom:12px; }
+  #pvPwGate .pg-sub { margin-bottom:16px; font-size:14px; }
+  #pvPwGate .pg-brand { margin-bottom:14px; }
+}
+@media (prefers-reduced-motion: reduce){
+  #pvPwGate *, #pvPwGate *::after { animation:none !important; transition:none !important; }
+  #pvPwGate .pg-card.is-done .pg-ring, #pvPwGate .pg-card.is-done .pg-check { stroke-dashoffset:0; }
+}
+</style>
+<script id="pvPwGateJs">
+(function(){
+  var LOGO = '<svg viewBox="0 0 512 512" width="28" height="28" role="img" aria-label="Portiv"><rect width="512" height="512" rx="128" fill="#0b1c30"/><g fill="#fff"><rect x="91" y="316" width="57" height="100" rx="11"/><rect x="175" y="240" width="57" height="176" rx="11"/><rect x="259" y="268" width="57" height="148" rx="11"/><rect x="344" y="186" width="57" height="230" rx="11"/></g><polyline points="115,283 204,192 282,222 398,116" fill="none" stroke="#fff" stroke-width="21" stroke-linecap="round" stroke-linejoin="round"/><circle cx="398" cy="116" r="23.5" fill="#fff"/></svg>';
+  var EYE = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="pg-slash" d="M4 4l16 16"/></svg>';
+  var DOT = '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle class="pg-dot" cx="9" cy="9" r="8"/><path class="pg-tick" d="M5.4 9.3l2.4 2.3 4.8-4.9"/></svg>';
+  var LEVELS = [
+    { t:'', c:'' },
+    { t:'Débil',     c:'#c62828' },
+    { t:'Aceptable', c:'#c27a00' },
+    { t:'Buena',     c:'#2f7d5b' },
+    { t:'Fuerte',    c:'#0f8a5f' }
+  ];
+  var _open = false, _busy = false, _next = null, _el = null;
+
+  function reduced(){ try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch(e){ return false; } }
+  function $(s){ return _el.querySelector(s); }
+
+  function build(){
+    if (_el) return _el;
+    var d = document.createElement('div');
+    d.id = 'pvPwGate';
+    d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true'); d.setAttribute('aria-labelledby', 'pgTitle');
+    d.innerHTML =
+      '<div class="pg-card">' +
+        '<div class="pg-form">' +
+          '<div class="pg-brand pg-in-a">' + LOGO + '<span>Portiv</span></div>' +
+          '<div class="pg-lock pg-in-a" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#0b1c30" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' +
+            '<path class="pg-shackle" d="M7.5 11V7.8a4.5 4.5 0 0 1 9 0V11"/><rect x="4.5" y="11" width="15" height="10" rx="3"/><circle cx="12" cy="16" r="1.3" fill="#0b1c30" stroke="none"/></svg></div>' +
+          '<h1 id="pgTitle" class="pg-in-a">Crea tu contraseña</h1>' +
+          '<p class="pg-sub pg-in-a">Tu cuenta se creó con una contraseña temporal. Antes de empezar, elige una nueva que solo tú conozcas.</p>' +
+          '<form novalidate autocomplete="on">' +
+            '<input type="email" name="username" autocomplete="username" id="pgUser" tabindex="-1" aria-hidden="true" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px">' +
+            '<div class="pg-field pg-in-a" id="pgF1"><label for="pgP1">Nueva contraseña</label>' +
+              '<div class="pg-in"><input id="pgP1" type="password" autocomplete="new-password" placeholder="Mínimo 8 caracteres" maxlength="72" autocapitalize="none" autocorrect="off" spellcheck="false">' +
+              '<button type="button" class="pg-eye" id="pgEye" aria-label="Mostrar contraseña" aria-pressed="false">' + EYE + '</button></div>' +
+              '<div class="pg-meter" aria-hidden="true"><div class="pg-bars"><i></i><i></i><i></i><i></i></div><span class="pg-strength" id="pgStr"></span></div>' +
+            '</div>' +
+            '<div class="pg-field pg-in-a" id="pgF2"><label for="pgP2">Repite la contraseña</label>' +
+              '<div class="pg-in"><input id="pgP2" type="password" autocomplete="new-password" placeholder="Escríbela otra vez" maxlength="72" autocapitalize="none" autocorrect="off" spellcheck="false"></div>' +
+            '</div>' +
+            '<ul class="pg-reqs pg-in-a" aria-live="polite">' +
+              '<li data-r="len">' + DOT + '<span>8 caracteres o más</span></li>' +
+              '<li data-r="mix">' + DOT + '<span>Letras y números</span></li>' +
+              '<li data-r="eq">' + DOT + '<span>Las dos coinciden</span></li>' +
+            '</ul>' +
+            '<div class="pg-msg" id="pgMsg" role="alert"></div>' +
+            '<button type="submit" class="pg-btn pg-in-a" id="pgSave" disabled><span class="pg-lbl">Guardar y continuar</span><span class="pg-spin" aria-hidden="true"></span></button>' +
+          '</form>' +
+          '<button type="button" class="pg-out pg-in-a" id="pgOut">Cerrar sesión</button>' +
+        '</div>' +
+        '<div class="pg-done" aria-live="polite">' +
+          '<svg width="68" height="68" viewBox="0 0 60 60" aria-hidden="true"><circle class="pg-ring" cx="30" cy="30" r="26"/><path class="pg-check" d="M19 30.5l7.2 7 14.8-15"/></svg>' +
+          '<h2>Contraseña guardada</h2>' +
+          '<p>Ya es solo tuya. Ahora unas preguntas rápidas para conocer tu perfil.</p>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(d);
+    _el = d;
+
+    var p1 = $('#pgP1'), p2 = $('#pgP2');
+    p1.addEventListener('input', check);
+    p2.addEventListener('input', check);
+    $('#pgEye').addEventListener('click', function(){
+      var show = p1.type === 'password';
+      p1.type = p2.type = show ? 'text' : 'password';
+      this.setAttribute('aria-pressed', String(show));
+      this.setAttribute('aria-label', show ? 'Ocultar contraseña' : 'Mostrar contraseña');
+    });
+    d.querySelector('form').addEventListener('submit', function(e){ e.preventDefault(); save(); });
+    $('#pgOut').addEventListener('click', function(){
+      if (_busy) return;
+      close(true);
+      try { if (typeof window._authLogout === 'function') window._authLogout(); } catch(e){}
+    });
+    return d;
+  }
+
+  function score(v){
+    if (!v) return 0;
+    var s = 0;
+    if (v.length >= 8) s++;
+    if (/[a-zA-ZÀ-ÿ]/.test(v) && /\d/.test(v)) s++;
+    if (v.length >= 12) s++;
+    if (/[^a-zA-Z0-9]/.test(v) || (/[a-z]/.test(v) && /[A-Z]/.test(v))) s++;
+    if (v.length < 8) s = Math.min(s, 1);
+    return Math.max(1, s);
+  }
+  function rules(){
+    var a = $('#pgP1').value, b = $('#pgP2').value;
+    return { len: a.length >= 8, mix: /[a-zA-ZÀ-ÿ]/.test(a) && /\d/.test(a), eq: a.length > 0 && a === b };
+  }
+  function check(){
+    var a = $('#pgP1').value, r = rules(), sc = score(a), L = LEVELS[sc];
+    _el.style.setProperty('--pg-c', L.c || '#0b1c30');
+    var bars = _el.querySelectorAll('.pg-bars i');
+    for (var i = 0; i < bars.length; i++) bars[i].classList.toggle('on', i < sc);
+    $('#pgStr').textContent = L.t;
+    _el.querySelectorAll('.pg-reqs li').forEach(function(li){ li.classList.toggle('ok', !!r[li.getAttribute('data-r')]); });
+    $('#pgF1').classList.remove('bad'); $('#pgF2').classList.remove('bad');
+    msg('');
+    $('#pgSave').disabled = !(r.len && r.mix && r.eq) || _busy;
+  }
+  function msg(t){
+    var m = $('#pgMsg');
+    if (!t) { m.classList.remove('show'); m.textContent = ''; return; }
+    m.textContent = t; m.classList.remove('show'); void m.offsetWidth; m.classList.add('show');
+  }
+  function shake(){
+    if (reduced()) return;
+    var c = _el.querySelector('.pg-card');
+    c.classList.remove('pg-shake'); void c.offsetWidth; c.classList.add('pg-shake');
+    setTimeout(function(){ c.classList.remove('pg-shake'); }, 450);
+  }
+  function errText(e){
+    var code = (e && (e.code || e.error_code)) || '', t = String((e && e.message) || '').toLowerCase();
+    if (code === 'same_password' || /different from the old|same password/.test(t)) return 'Tiene que ser distinta a la contraseña temporal que te dimos.';
+    if (code === 'weak_password' || /weak|pwned|known to be/.test(t)) return 'Esa contraseña es muy fácil de adivinar. Prueba con una más larga o con símbolos.';
+    if (code === 'reauthentication_needed' || /reauthentic/.test(t)) return 'Por seguridad, cierra sesión y vuelve a entrar con la contraseña temporal.';
+    if (/session|jwt|not authenticated|missing/.test(t)) return 'Tu sesión expiró. Cierra sesión y vuelve a entrar con la contraseña temporal.';
+    if (/fetch|network|failed to|load failed|timeout/.test(t)) return 'No hay conexión. Revisa tu internet y vuelve a intentarlo.';
+    return 'No pudimos guardar la contraseña. Vuelve a intentarlo en un momento.';
+  }
+
+  async function save(){
+    if (_busy) return;
+    var r = rules();
+    if (!(r.len && r.mix && r.eq)) {
+      if (!r.eq) $('#pgF2').classList.add('bad'); else $('#pgF1').classList.add('bad');
+      shake(); return;
+    }
+    _busy = true;
+    var btn = $('#pgSave'); btn.disabled = true; btn.classList.add('busy'); btn.setAttribute('aria-busy', 'true');
+    try {
+      var sbc = window.sbClient;
+      if (!sbc || !sbc.auth) throw new Error('network');
+      var res = await sbc.auth.updateUser({ password: $('#pgP1').value, data: { pv_must_change_password: false } });
+      if (res && res.error) throw res.error;
+      window._PV_MUST_CHANGE_PW = false;
+      done();
+    } catch(e){
+      _busy = false;
+      btn.classList.remove('busy'); btn.removeAttribute('aria-busy');
+      check();                     // reactiva el botón (y limpia avisos viejos) antes del aviso nuevo
+      msg(errText(e)); shake();
+    }
+  }
+
+  function done(){
+    var card = _el.querySelector('.pg-card');
+    try { $('#pgP1').value = ''; $('#pgP2').value = ''; } catch(e){}
+    try { document.activeElement && document.activeElement.blur && document.activeElement.blur(); } catch(e){}
+    var lock = $('.pg-lock'); if (lock) lock.classList.remove('up');
+    if (reduced()) { card.classList.add('is-done'); setTimeout(finish, 900); return; }
+    var form = _el.querySelector('.pg-form');
+    var h0 = card.offsetHeight;
+    var a = form.animate([{ opacity:1, transform:'none' }, { opacity:0, transform:'translateY(-10px)' }],
+                         { duration:220, easing:'cubic-bezier(.65,0,.35,1)', fill:'forwards' });
+    a.onfinish = function(){
+      card.classList.add('is-done');
+      try { a.cancel(); } catch(e){}
+      var h1 = card.offsetHeight;
+      card.animate([{ height:h0 + 'px' }, { height:h1 + 'px' }], { duration:380, easing:'cubic-bezier(.22,1,.36,1)' });
+      var dn = _el.querySelector('.pg-done');
+      dn.animate([{ opacity:0, transform:'translateY(12px)' }, { opacity:1, transform:'none' }],
+                 { duration:420, easing:'cubic-bezier(.22,1,.36,1)' });
+      setTimeout(finish, 1500);
+    };
+  }
+
+  // Relevo sin flash: primero se abre lo que sigue (diapositivas o cuestionario, opacos y por
+  // debajo de esta capa) y luego esta pantalla sube y se desvanece encima.
+  function finish(){
+    var fn = _next; _next = null;
+    try { if (typeof fn === 'function') fn(); } catch(e){}
+    close(false);
+  }
+
+  function close(instant){
+    if (!_el) return;
+    _open = false; _busy = false;
+    var el = _el;
+    if (instant || reduced() || typeof el.animate !== 'function') { el.classList.remove('open'); el.style.opacity = ''; return; }
+    var a = el.animate([{ opacity:1, transform:'none' }, { opacity:0, transform:'translateY(-24px)' }],
+                       { duration:360, easing:'cubic-bezier(.65,0,.35,1)', fill:'forwards' });
+    a.onfinish = function(){ el.classList.remove('open'); try { a.cancel(); } catch(e){} };
+  }
+
+  function enter(){
+    var lock = $('.pg-lock');
+    if (reduced() || typeof _el.animate !== 'function') { if (lock) lock.classList.add('up'); return; }
+    _el.animate([{ opacity:0 }, { opacity:1 }], { duration:260, easing:'ease-out' });
+    _el.querySelector('.pg-card').animate([{ opacity:0, transform:'translateY(18px) scale(.985)' }, { opacity:1, transform:'none' }],
+                                          { duration:520, easing:'cubic-bezier(.22,1,.36,1)' });
+    var items = _el.querySelectorAll('.pg-in-a');
+    for (var i = 0; i < items.length; i++) {
+      items[i].animate([{ opacity:0, transform:'translateY(10px)' }, { opacity:1, transform:'none' }],
+                       { duration:440, delay:90 + i * 45, easing:'cubic-bezier(.22,1,.36,1)', fill:'backwards' });
+    }
+    setTimeout(function(){ if (lock) lock.classList.add('up'); }, 420);
+  }
+
+  // Abre la pantalla; `next` corre al guardar (lo que tocaba después: diapositivas/cuestionario).
+  window._pvPwChangeGate = function(next){
+    _next = next || null;
+    if (_open) return true;
+    build();
+    _open = true; _busy = false;
+    var card = _el.querySelector('.pg-card'); card.classList.remove('is-done');
+    try { $('#pgUser').value = window._PV_USER_EMAIL || ''; } catch(e){}
+    $('#pgP1').value = ''; $('#pgP2').value = ''; $('#pgP1').type = $('#pgP2').type = 'password';
+    $('#pgEye').setAttribute('aria-pressed', 'false');
+    $('#pgSave').classList.remove('busy'); $('#pgSave').removeAttribute('aria-busy');
+    check();
+    _el.style.opacity = '';
+    _el.classList.add('open');
+    _el.scrollTop = 0;
+    enter();
+    return true;
+  };
+  window._pvPwChangeGateOpen = function(){ return _open; };
 })();
 </script>
 <!-- ═══════════════ CÓMO FUNCIONA — diapositivas de onboarding ═══════════════
@@ -70803,7 +71174,7 @@ html body #pvIbkrWait > .as-card{ height:auto !important; max-height:min(820px, 
     var au = document.getElementById('authOverlay');
     if (au && au.style.display !== 'none' && au.getAttribute('data-visible') !== '0') return true;
     if (document.getElementById('pvProWall')) return true;
-    if (open('pvSlidesOv') || open('pqOverlay')) return true;
+    if (open('pvSlidesOv') || open('pqOverlay') || open('pvPwGate')) return true;
     var ae = document.activeElement;
     if (ae && (/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) || ae.isContentEditable)) return true;
     return false;

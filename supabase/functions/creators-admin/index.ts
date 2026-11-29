@@ -38,6 +38,7 @@ Deno.serve(async (req) => {
 
   let body: any;
   try { body = await req.json(); } catch { return jsonResponse(req, { ok: false, error: "bad_json" }, 400); }
+  if (body?.action === "app_account") return appAccount(req, body);
   if (body?.action !== "upsert" || !body.creator || typeof body.creator !== "object") {
     return jsonResponse(req, { ok: false, error: "acción no válida" }, 400);
   }
@@ -77,3 +78,82 @@ Deno.serve(async (req) => {
   log("upsert", creator?.offer_code, account);
   return jsonResponse(req, { ok: true, creator, account });
 });
+
+// ── Cuenta de la APP para un influencer (29 nov 2026) ─────────────────────────────────────
+// POST { action: 'app_account', email, password, pro_months }
+//   → { ok, account: 'created' | 'updated', user_id, pro_until }
+// Crea la cuenta ya confirmada con la contraseña temporal que escribe el admin y la marca con
+// user_metadata.pv_must_change_password: al entrar por primera vez, la app le pide una
+// contraseña nueva ANTES de las diapositivas y del cuestionario (_pvPwChangeGate en index.html)
+// y, al guardarla, quita la marca. pv_admin_created evita que la web la rechace por «recién
+// creada» (_pvWebIsNewAccount). Si ya existe, solo se toca si la creamos nosotros (panel de
+// creadores o esta misma acción): nunca se pisa la contraseña de un usuario real.
+// Portiv Pro: fila 'promotional' en subscriptions hasta hoy + pro_months (0 = sin Pro).
+// entitlement-sync la conserva mientras esté vigente y el sweeper la apaga al vencer.
+async function appAccount(req: Request, body: any) {
+  const email = String(body?.email ?? "").trim().toLowerCase();
+  const password = String(body?.password ?? "");
+  const months = Math.floor(Number(body?.pro_months ?? 12));
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return jsonResponse(req, { ok: false, error: "correo no válido" }, 400);
+  if (password.length < 8 || password.length > 72) {
+    return jsonResponse(req, { ok: false, error: "la contraseña temporal debe tener entre 8 y 72 caracteres" }, 400);
+  }
+  if (!Number.isFinite(months) || months < 0 || months > 60) {
+    return jsonResponse(req, { ok: false, error: "meses de Pro: de 0 a 60" }, 400);
+  }
+
+  const { data: found, error: findErr } = await service.rpc("admin_find_auth_user", { p_email: email });
+  if (findErr) return jsonResponse(req, { ok: false, error: findErr.message }, 500);
+
+  let uid: string | null = found ?? null;
+  let account: "created" | "updated";
+  if (uid) {
+    const { data: got, error: gErr } = await service.auth.admin.getUserById(uid);
+    if (gErr || !got?.user) return jsonResponse(req, { ok: false, error: gErr?.message ?? "no se pudo leer la cuenta" }, 500);
+    const md = (got.user.user_metadata ?? {}) as Record<string, unknown>;
+    if (md.portiv_creator !== true && md.pv_admin_created !== true) {
+      return jsonResponse(req, {
+        ok: false,
+        error: "ese correo ya tiene una cuenta creada por la persona; no se cambia su contraseña",
+      }, 409);
+    }
+    const { error: uErr } = await service.auth.admin.updateUserById(uid, {
+      password,
+      email_confirm: true,
+      user_metadata: { ...md, pv_must_change_password: true, pv_admin_created: true },
+    });
+    if (uErr) return jsonResponse(req, { ok: false, error: uErr.message }, 400);
+    account = "updated";
+  } else {
+    const { data: created, error: cErr } = await service.auth.admin.createUser({
+      email,
+      password,
+      email_confirm: true,
+      user_metadata: { pv_must_change_password: true, pv_admin_created: true },
+    });
+    if (cErr || !created?.user) return jsonResponse(req, { ok: false, error: cErr?.message ?? "no se pudo crear la cuenta" }, 400);
+    uid = created.user.id;
+    account = "created";
+  }
+
+  let proUntil: string | null = null;
+  if (months > 0) {
+    const d = new Date();
+    d.setUTCMonth(d.getUTCMonth() + months);
+    proUntil = d.toISOString();
+    const { error: sErr } = await service.from("subscriptions").upsert({
+      user_id: uid,
+      entitlement_active: true,
+      status: "active",
+      expires_at: proUntil,
+      will_renew: false,
+      store: "promotional",
+      product_id: "manual_pro",
+      last_event: "manual_grant:influencer",
+    }, { onConflict: "user_id" });
+    if (sErr) return jsonResponse(req, { ok: false, error: "cuenta lista, pero Pro falló: " + sErr.message, account, user_id: uid }, 500);
+  }
+
+  log("app_account", account, uid, months);
+  return jsonResponse(req, { ok: true, account, user_id: uid, pro_until: proUntil });
+}

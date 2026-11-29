@@ -100,24 +100,96 @@
         '<button class="tab" role="tab" data-tab="form">Crear / editar</button>' +
         '<button class="tab" role="tab" data-tab="cierre">Cierre del mes</button>' +
         '<button class="tab" role="tab" data-tab="encuesta">Encuesta</button>' +
+        '<button class="tab" role="tab" data-tab="cuenta">Cuenta en la app</button>' +
       '</nav>' +
       '<section id="v-creadores" role="tabpanel"></section>' +
       '<section id="v-form" role="tabpanel" hidden></section>' +
       '<section id="v-cierre" role="tabpanel" hidden></section>' +
-      '<section id="v-encuesta" role="tabpanel" hidden></section>';
+      '<section id="v-encuesta" role="tabpanel" hidden></section>' +
+      '<section id="v-cuenta" role="tabpanel" hidden></section>';
     app.querySelectorAll('.tab').forEach(function (b) {
       b.addEventListener('click', function () { showTab(b.dataset.tab); });
     });
     renderForm(null);
     renderCierre();
+    renderCuenta();
   }
 
   function showTab(t) {
     state.tab = t;
     app.querySelectorAll('.tab').forEach(function (b) { b.setAttribute('aria-selected', String(b.dataset.tab === t)); });
-    ['creadores', 'form', 'cierre', 'encuesta'].forEach(function (k) { $('#v-' + k).hidden = k !== t; });
+    ['creadores', 'form', 'cierre', 'encuesta', 'cuenta'].forEach(function (k) { $('#v-' + k).hidden = k !== t; });
     if (t === 'creadores' && state.overviewStale) loadOverview();
     if (t === 'encuesta' && !state.surveyLoaded) loadSurvey();
+  }
+
+  // ── Cuenta de la APP para un influencer (29 nov 2026) ────────────
+  // Crea (o reinicia, si la creamos nosotros) la cuenta de Portiv con una contraseña temporal y
+  // Portiv Pro por N meses. Al entrar, la app le pide una contraseña nueva antes del cuestionario.
+  var APP_STORE = 'https://apps.apple.com/app/id6789933095';
+  function tempPassword() {
+    var A = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz', D = '23456789';
+    var all = A + D, out = '', r = new Uint32Array(12);
+    crypto.getRandomValues(r);
+    for (var i = 0; i < 12; i++) out += (i === 3 || i === 8 ? D : all)[r[i] % (i === 3 || i === 8 ? D.length : all.length)];
+    return out;
+  }
+  function renderCuenta() {
+    var v = $('#v-cuenta');
+    v.innerHTML =
+      '<div class="card fade"><div class="card-head"><h2>Cuenta de Portiv para un influencer</h2></div>' +
+      '<p class="xs" style="margin:0 0 14px">Crea la cuenta con una contraseña temporal y Portiv Pro. La primera vez que entre a la app (iPhone, iPad, Mac o web) tendrá que crear su propia contraseña antes de las preguntas del perfil.</p>' +
+      '<form id="aForm" novalidate><div class="form-grid">' +
+        '<div class="field"><label for="a_email">Correo del influencer</label><input id="a_email" type="email" autocapitalize="none" spellcheck="false" autocomplete="off"></div>' +
+        '<div class="field"><label for="a_pass">Contraseña temporal</label><div style="display:flex;gap:8px"><input id="a_pass" autocomplete="off" spellcheck="false" style="flex:1;font-family:var(--head);letter-spacing:.03em" maxlength="72"><button class="btn btn-sec btn-sm" type="button" id="aGen" style="height:auto">Generar</button></div>' +
+          '<span class="hint">Mínimo 8 caracteres. Solo sirve para el primer ingreso.</span></div>' +
+        '<div class="field"><label for="a_months">Meses de Portiv Pro</label><input id="a_months" type="number" inputmode="numeric" min="0" max="60" step="1" value="12"><span class="hint">0 = sin Pro.</span></div>' +
+      '</div>' +
+      '<div id="aMsg" style="margin-top:14px" hidden></div>' +
+      '<div class="btn-row" style="margin-top:16px"><button class="btn" type="submit" id="aSave">Crear cuenta</button></div>' +
+      '</form></div><div id="aResult"></div>';
+    $('#a_pass', v).value = tempPassword();
+    $('#aGen', v).addEventListener('click', function () { $('#a_pass').value = tempPassword(); });
+    $('#aForm', v).addEventListener('submit', function (e) { e.preventDefault(); saveCuenta(); });
+  }
+  function cuentaMsg(html) { var m = $('#aMsg'); m.hidden = !html; m.innerHTML = html || ''; }
+  async function saveCuenta() {
+    var email = $('#a_email').value.trim().toLowerCase(), pass = $('#a_pass').value, months = Number($('#a_months').value);
+    var errs = [];
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errs.push('Escribe un correo válido.');
+    if (pass.length < 8) errs.push('La contraseña temporal necesita 8 caracteres o más.');
+    if (!isFinite(months) || months < 0 || months > 60 || Math.floor(months) !== months) errs.push('Meses de Pro: un número entero de 0 a 60.');
+    $('#aResult').innerHTML = '';
+    if (errs.length) { cuentaMsg('<div class="note err">' + errs.map(esc).join('<br>') + '</div>'); return; }
+    cuentaMsg('');
+    var btn = $('#aSave'); btn.disabled = true; btn.textContent = 'Creando…';
+    try {
+      var res = await P.sb.functions.invoke('creators-admin', { body: { action: 'app_account', email: email, password: pass, pro_months: months } });
+      if (res.error) throw new Error(await invokeError(res.error));
+      var data = res.data;
+      if (typeof data === 'string') { try { data = JSON.parse(data); } catch (e) {} }
+      if (!data || data.ok !== true) throw new Error((data && data.error) || 'La función no confirmó la cuenta.');
+      var until = data.pro_until ? P.fmtDate(data.pro_until) : '';
+      cuentaMsg('<div class="note ok">' + (data.account === 'updated'
+        ? 'La cuenta ya existía (la creamos nosotros): se le puso esta contraseña temporal y volverá a pedir una nueva.'
+        : 'Cuenta creada.') + (until ? ' Portiv Pro hasta el ' + esc(until) + '.' : ' Sin Portiv Pro.') + '</div>');
+      var text = 'Hola, ya tienes tu cuenta de Portiv' + (until ? ' con Portiv Pro hasta el ' + until : '') + '.\n\n' +
+        'Correo: ' + email + '\n' +
+        'Contraseña temporal: ' + pass + '\n\n' +
+        '1. Descarga Portiv: ' + APP_STORE + ' (o entra en https://portivapp.com)\n' +
+        '2. Entra con tu correo y esta contraseña temporal.\n' +
+        '3. La app te pedirá crear tu propia contraseña antes de empezar. La temporal deja de servir.';
+      $('#aResult').innerHTML =
+        '<div class="card fade" style="margin-top:16px"><div class="card-head"><h2>Mensaje para el influencer</h2>' +
+        '<button class="btn btn-sm" type="button" id="aCopy">Copiar mensaje</button></div>' +
+        '<textarea class="msg-box" id="aBox" readonly></textarea></div>';
+      $('#aBox').value = text;
+      $('#aCopy').addEventListener('click', function () { P.copy($('#aBox').value, 'Mensaje copiado'); });
+      $('#a_email').value = ''; $('#a_pass').value = tempPassword();
+    } catch (e) {
+      cuentaMsg('<div class="note err">' + esc(P.errText(e)) + '</div>');
+    }
+    btn.disabled = false; btn.textContent = 'Crear cuenta';
   }
 
   // ── 1 · Creadores ────────────────────────────────────────────────
