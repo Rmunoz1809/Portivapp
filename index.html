@@ -9,7 +9,7 @@
 <!-- Sello de la versión web. SUBIRLO en cada deploy (AAAAMMDD-HHMM): al entrar, la web compara
      el suyo con el publicado (2 KB por Range, sin caché) y, si hay uno más nuevo, se recarga una
      vez. GitHub Pages sirve con max-age=600 y antes se veía la versión vieja hasta 10 min. -->
-<meta name="pv-build" content="20261128-1830">
+<meta name="pv-build" content="20261128-1905">
 <script>
 (function(){
   var h = location.hostname;
@@ -22045,6 +22045,14 @@ const PORTIV_CHART = {
     }
     // else (broker conectado sin serie real aún): lienzo limpio — no mezclar placeholders.
     let merged=Object.values(byDate).sort((a,b)=>a.date.localeCompare(b.date));
+    // ── CURVA DESDE LOS CIERRES REALES ── Sin saldos del broker, cada día vale lo que valían ESE día
+    //    las posiciones que tenías (ver _pvSerieCierres), no la lectura que la app grabó al abrirla.
+    if(!window._BROKER_LIVE && (!_brkConn || window._BROKER_HIST_NONE)){
+      const _extHasta=(PERF_MASTER&&PERF_MASTER.src==='ext'&&masterDates.length)?masterDates[masterDates.length-1]:null;
+      try{ merged=_pvSerieCierres(merged, today, _fromWin, _extHasta); }catch(e){}
+    }
+    // Inicio de ventana tomado de la serie larga (ver abajo): se recorta al final, tras el relleno.
+    let _preF=null;
     // ── ANCLA DE INICIO DE VENTANA (BROKER PRO) ── El % de un período de un broker profesional =
     //    (valor HOY − valor EN la fecha de inicio)/valor inicio, tomando el valor EN la fecha exacta
     //    de inicio (interpolado entre los cierres que la rodean si ese día no cotizó). La serie REAL
@@ -22064,16 +22072,19 @@ const PORTIV_CHART = {
         let _bef=null,_aft=null;
         for(const p of _arr){ if(p.date<=_fromWin)_bef=p; if(p.date>=_fromWin && !_aft)_aft=p; }
         let _baseV=null;
-        // Preferente: saldo del broker anterior × lo que movió el MERCADO a tus posiciones hasta el
-        // cierre del día de inicio. La recta entre dos saldos (uno cada ~2 días) daba un valor que
-        // ese día nunca existió: tras un −4 % el martes, el «lunes» interpolado salía −2 %.
+        // Preferente (28-nov): el saldo ANTERIOR a la ventana entra en la serie como un punto más y
+        // el día de inicio sale del mismo relleno con cierres que el resto (_pvRellenoMercado),
+        // recortándose al final. Antes se calculaba aparte (saldo anterior × mercado, sin el ajuste
+        // hacia el saldo siguiente): el mismo día valía distinto según el período — 28-oct $6,954.70
+        // en 1M y $6,977.65 en 3M — y el % de 1M no salía de la curva que se ve en 3M.
+        let _rellena=false;
         try{
-          if(_bef && _bef.date!==_fromWin && typeof PORTIV_REF!=='undefined' && PORTIV_REF.ready()){
-            const _B=PORTIV_REF.base(), _m0=PORTIV_REF.valueAt(_bef.date,today,_B), _m1=PORTIV_REF.valueAt(_fromWin,today,_B);
-            if(_m0>0 && _m1>0){ const _r=_m1/_m0; if(_r>0.7 && _r<1.4) _baseV=+(_bef.value*_r).toFixed(2); }
+          if(_bef && _bef.date<_fromWin && typeof PORTIV_REF!=='undefined' && PORTIV_REF.ready()){
+            const _B=PORTIV_REF.base(); _rellena=_B.fija<=0.5 && PORTIV_REF.valueAt(_bef.date,today,_B)>0;
           }
         }catch(e){}
-        if(_baseV!=null){ /* ya calculado con el mercado */ }
+        if(_rellena){ merged.unshift({date:_bef.date,value:_bef.value,label:fmtDate(_bef.date),_pre:true}); _preF=_fromWin; }
+        else if(_baseV!=null){ /* — */ }
         else if(_bef && _aft && _bef.date!==_aft.date){
           const _t0=new Date(_bef.date+'T00:00:00').getTime();
           const _t1=new Date(_aft.date+'T00:00:00').getTime();
@@ -22200,19 +22211,19 @@ const PORTIV_CHART = {
     // en esa fecha (gana sobre el saldo de ese día, que el broker a veces toma antes del cierre).
     // Medido con SnapTrade (23-nov): «20 nov» = $5,905.90 tomado a media tarde y «22 nov» (domingo)
     // = $5,894.76, el cierre real del viernes al centavo. Antes se tiraba el del domingo y el
-    // viernes quedaba $11 arriba. El primer punto conserva su fecha (puede ser el ancla de inicio).
+    // viernes quedaba $11 arriba. El primer punto también (28-nov): un inicio de ventana en sábado
+    // es el cierre del viernes y se rotula así — antes 2S arrancaba en «14 nov», un sábado.
     const _sesAnt=iso=>{ const d=new Date(iso+'T17:00:00Z');
       for(let i=0;i<10;i++){ d.setUTCDate(d.getUTCDate()-1); const s=d.toISOString().slice(0,10); if(_habil(s)) return s; }
       return null; };
-    { const _u={}; const _p0=(merged[0]&&merged[0].date)||'';
+    { const _u={};
+      const _rm=d=>(!_habil(d) && !(d===today && _hoyHabil)) ? _sesAnt(d) : d;
+      const _p0=(merged[0]&&merged[0].date)?(_rm(merged[0].date)||merged[0].date):'';
       merged.forEach((p,i)=>{
         if(!p||!p.date||p.date>today) return;
-        let d=p.date;
-        if(i>0 && !_habil(d) && !(d===today && _hoyHabil)){
-          d=_sesAnt(d);
-          if(!d || d<_p0) return;
-          if(d===_p0 && i>0){ _u[d]={...merged[0],value:p.value}; return; }
-        }
+        const d=(i===0)?_p0:_rm(p.date);
+        if(!d || d<_p0) return;
+        if(d===_p0 && i>0){ _u[d]={...merged[0],date:d,label:fmtDate(d),value:p.value}; return; }
         _u[d]=(d===p.date)?p:{...p,date:d,label:fmtDate(d)};
       });
       merged=Object.values(_u).sort((a,b)=>a.date.localeCompare(b.date)); }
@@ -22251,6 +22262,22 @@ const PORTIV_CHART = {
     // diferencia entre broker y mercado → la curva pasa EXACTA por cada saldo del broker y los
     // extremos (cambio y %) no se tocan.
     try{ merged=_pvRellenoMercado(merged, today, _habil); }catch(e){}
+    // Recorte a la ventana pedida cuando se partió de un saldo anterior (_preF): el primer punto es
+    // el día de inicio tal como sale en la serie larga — o, si ese día no hubo mercado (1S abierta en
+    // sábado), el cierre de la sesión anterior, que es la base real del período.
+    if(_preF && merged.length>2){
+      let _j=merged.findIndex(p=>p.date>=_preF);
+      if(_j>0){
+        const _a=merged[_j-1], _b=merged[_j];
+        if(_b.date===_preF || !_habil(_preF)) merged=merged.slice(_b.date===_preF?_j:_j-1);
+        else {
+          // Día hábil sin punto (el relleno no pudo con ese hueco): recta entre los vecinos, como antes.
+          const _t0=new Date(_a.date+'T12:00:00')-0, _t1=new Date(_b.date+'T12:00:00')-0, _ti=new Date(_preF+'T12:00:00')-0;
+          const _v=+(_a.value+(_b.value-_a.value)*((_ti-_t0)/(_t1-_t0))).toFixed(2);
+          merged=[{date:_preF,value:_v,label:fmtDate(_preF)}].concat(merged.slice(_j));
+        }
+      }
+    }
     const vals=merged.map(p=>p.value);
     // Etiquetas SIEMPRE desde la fecha y con un solo formato. Antes cada fuente traía la suya
     // (PERF_MASTER «24 Sep», con mayúscula; fmtDate «3 oct») y el eje salía mezclado.
@@ -22317,6 +22344,7 @@ const PORTIV_CHART = {
     const T=calcTotals(); if(!T||T.total<=0)return false;
     const isNew=this.saveIntraday(T.total);  // para gráfica 1D
     this.saveDaily(T.total);                 // para gráficas 1W…ALL
+    try{ PORTIV_COMP.record(); }catch(e){}   // qué cartera tenías hoy (valor exacto de cada día)
     return isNew;
   },
 
@@ -22891,16 +22919,32 @@ try { PORTIV_HIST._hydrate(); } catch(e){}   // hidratar antes del primer render
 const PORTIV_REF = {
   data: {}, _at: 0, _loading: false, _failAt: 0, _fails: 0, _LS: 'portiv_mkt_daily_v1',
   _TTL: 6 * 3600 * 1000,
+  _SIN_TTL: 24 * 3600 * 1000,
+  // Posiciones de AHORA con cierres que pedir. Un símbolo que Alpaca no sirve («BTC-USD»,
+  // «SHOP.TO») o que ya respondió sin velas (fondos mutuos tipo FXAIX) no bloquea la referencia:
+  // va como valor fijo (ver base()). Antes UNA sola posición así dejaba ready() en false para
+  // siempre → ni relleno diario ni control de aportaciones: la gráfica volvía a los saldos sueltos
+  // del broker (uno cada ~2 días, espaciados como si fueran días seguidos) o a las lecturas de la app.
   _tickers(){
     try { return [...new Set((HOLDINGS || []).filter(h => h && h.ticker && +h.qty > 0 && !h.noLive && !this._fx(h))
-      .map(h => h.ticker.toUpperCase()))]; } catch(e){ return []; }
+      .map(h => h.ticker.toUpperCase()))].filter(t => _pvAlpacaOk(t) && !this._sinDatos(t)); } catch(e){ return []; }
   },
+  // Lo que se pide: las de ahora + las de tus carteras anteriores (PORTIV_COMP), para valorar
+  // cada día con lo que tenías ESE día.
+  _tickersPedir(){
+    const s = new Set(this._tickers());
+    try { PORTIV_COMP.tickers().forEach(t => { if (_pvAlpacaOk(t) && !this._sinDatos(t)) s.add(t); }); } catch(e){}
+    return [...s];
+  },
+  _sinDatos(t){ const at = this._sin && this._sin[t]; return !!(at && Date.now() - at < this._SIN_TTL); },
   // Precio en otra moneda que la del cierre: la razón cierre/precio mezclaría el tipo de cambio.
   _fx(h){ return !!(h.srcCcy && h.ccy && h.srcCcy !== h.ccy); },
   _hydrate(){
     if (this._hyd) return; this._hyd = true;
     try { const o = JSON.parse(localStorage.getItem(this._LS) || 'null');
-      if (o && o.data && typeof o.data === 'object') { this.data = o.data; this._at = +o.at || 0; } } catch(e){}
+      if (o && o.data && typeof o.data === 'object') { this.data = o.data; this._at = +o.at || 0; }
+      if (o && o.sin && typeof o.sin === 'object') this._sin = o.sin; } catch(e){}
+    this._sin = this._sin || {};
   },
   ready(){
     this._hydrate();
@@ -22912,7 +22956,10 @@ const PORTIV_REF = {
     if (this._loading) return;
     const tks = this._tickers();
     if (!tks.length) return;
-    if (this.ready() && Date.now() - this._at < this._TTL) return;
+    // Al día, salvo que falten cierres de una cartera anterior (se reintenta como mucho cada 10 min).
+    const faltan = Date.now() - (this._faltTry || 0) > 600000 && this._tickersPedir().some(t => !this.data[t]);
+    if (this.ready() && Date.now() - this._at < this._TTL && !faltan) return;
+    this._faltTry = Date.now();
     const wait = this._fails ? Math.min(600000, 30000 * Math.pow(2, Math.min(4, this._fails - 1))) : 0;
     if (Date.now() - this._failAt < wait) return;
     if (typeof _alpacaDailyBars !== 'function') return;
@@ -22921,11 +22968,18 @@ const PORTIV_REF = {
     try {
       const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 25);
       const start = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
-      const got = await _alpacaDailyBars(tks, start, 15000);
-      Object.keys(got).forEach(t => { this.data[t] = got[t]; got1 = true; });
+      const pedir = this._tickersPedir(), resp = new Set();
+      const got = await _alpacaDailyBars(pedir, start, 15000, resp);
+      Object.keys(got).forEach(t => { this.data[t] = got[t]; got1 = true; delete this._sin[t]; });
+      // Respondió su lote y no trajo velas → no hay cierres para él (24 h sin volver a pedirlo).
+      pedir.forEach(t => { if (resp.has(t) && !got[t]) this._sin[t] = Date.now(); });
+      // Sólo se guardan los símbolos que aún importan (antes la caché arrastraba para siempre
+      // las posiciones vendidas).
+      const vivos = new Set(pedir);
+      Object.keys(this.data).forEach(t => { if (!vivos.has(t)) delete this.data[t]; });
       this._at = Date.now();
-      this._ssMemo = {};
-      try { localStorage.setItem(this._LS, JSON.stringify({ at: this._at, data: this.data })); } catch(e){}
+      this._ssMemo = {}; this._kc = {};
+      try { localStorage.setItem(this._LS, JSON.stringify({ at: this._at, data: this.data, sin: this._sin })); } catch(e){}
     } catch(e){}
     this._loading = false;
     if (this.ready()) this._fails = 0; else { this._fails++; this._failAt = Date.now(); }
@@ -22938,14 +22992,38 @@ const PORTIV_REF = {
   base(){
     const T = calcTotals();
     const rows = [];
+    let fijo = 0, pos = 0;
+    const pedibles = new Set(this._tickers());
     for (const h of HOLDINGS) {
       if (!h || !(+h.qty > 0)) continue;
       const now = +calcH(h).mktVal || 0;
-      const fija = h.noLive || this._fx(h) || !(+h.price > 0);
+      let fija = h.noLive || this._fx(h) || !(+h.price > 0);
       const m = fija ? null : this.data[String(h.ticker).toUpperCase()];
+      // Sin cierres que pedir (símbolo que Alpaca no sirve o que respondió vacío): valor fijo.
+      if (!fija && !m && !pedibles.has(String(h.ticker).toUpperCase())) fija = true;
       rows.push({ now, price: +h.price, fija, m, k: m ? Object.keys(m).sort() : null });
+      pos += now; if (fija) fijo += now;
     }
-    return { cash: (T.cash || 0) + (T.mm || 0), rows };
+    const cash = (T.cash || 0) + (T.mm || 0);
+    // fija = parte de la cartera que NO se mueve con cierres (se trata como constante). Con mucho
+    // peso fijo, «lo que movió el mercado» deja de ser fiable y quien lo usa se aparta.
+    return { cash, rows, fija: (pos + cash) > 0 ? fijo / (pos + cash) : 1 };
+  },
+  // Cierre de `tk` en `iso` (o el último anterior si entre medias sólo hubo fines de semana o
+  // feriados). null si no hay o si la caché está atrasada para esa fecha.
+  _cierre(tk, iso){
+    const m = this.data[tk]; if (!m) return null;
+    let px = m[iso];
+    if (px == null) {
+      this._kc = this._kc || {};
+      let k = this._kc[tk];
+      if (!k || k._m !== m) { k = Object.keys(m).sort(); k._m = m; this._kc[tk] = k; }
+      let lo = 0, hi = k.length - 1, j = -1;
+      while (lo <= hi) { const md = (lo + hi) >> 1; if (k[md] <= iso) { j = md; lo = md + 1; } else hi = md - 1; }
+      if (j < 0 || !this._sinSesiones(k[j], iso)) return null;
+      px = m[k[j]];
+    }
+    return px > 0 ? px : null;
   },
   // Valor de la cartera ACTUAL a precios de `iso` (posiciones y efectivo de hoy). Hoy o después
   // = el total en vivo. null si falta el cierre de alguna posición en o antes de esa fecha.
@@ -22989,6 +23067,183 @@ const PORTIV_REF = {
 };
 window.PORTIV_REF = PORTIV_REF;
 
+// ══════════════════════════════════════════════════════════
+//  PORTIV_COMP — qué cartera tenías cada día (28-nov)
+//  Cada vez que cambian tus posiciones o tu efectivo se guarda la cartera nueva con la fecha del
+//  primer cierre en el que cuenta. Con eso el valor de CUALQUIER día es exacto:
+//  Σ acciones de ese día × cierre de ese día + efectivo (_pvSerieCierres). Antes la gráfica sin
+//  broker eran las lecturas que la app grababa al abrirla: a media sesión, con los precios del
+//  día anterior antes de la campana (lunes idéntico al viernes) o simplemente ausentes.
+//  Entrada: {date: desde cuándo cuenta, value: total al grabar, s: sesión de ese total,
+//            h: {TICKER: [acciones, precio]}, c: efectivo + lo que no tiene cierres, k: firma}
+// ══════════════════════════════════════════════════════════
+const PORTIV_COMP = {
+  _LS: 'portiv_comp_v1', MAX: 400,
+  load(){
+    try {
+      const a = JSON.parse(localStorage.getItem(this._LS) || '[]');
+      return Array.isArray(a) ? a.filter(e => e && /^\d{4}-\d{2}-\d{2}$/.test(e.date) && e.h && typeof e.h === 'object' && +e.value > 0)
+        .sort((x, y) => x.date.localeCompare(y.date)) : [];
+    } catch(e){ return []; }
+  },
+  // Tickers de las carteras que aún caen en los ~25 meses de cierres que se guardan.
+  tickers(){
+    const d = new Date(); d.setMonth(d.getMonth() - 25);
+    const lim = d.toISOString().slice(0, 10), out = new Set(), arr = this.load();
+    arr.forEach((e, i) => { const sig = arr[i + 1]; if (!sig || sig.date > lim) Object.keys(e.h).forEach(t => out.add(t)); });
+    return [...out];
+  },
+  _clave(T){
+    try {
+      return (HOLDINGS || []).filter(h => h && h.ticker && +h.qty > 0)
+        .map(h => String(h.ticker).toUpperCase() + ':' + (+h.qty).toFixed(6)).sort().join(',')
+        + '|' + Math.round((T.cash || 0) + (T.mm || 0));
+    } catch(e){ return ''; }
+  },
+  // Primer cierre en el que cuenta un cambio hecho AHORA: hoy, salvo que la sesión de hoy ya
+  // cerró (entonces mañana: el cierre de hoy fue con la cartera anterior).
+  _efectiva(){
+    const P = PORTIV_CHART, hoy = P._todayET(), p = P._nyParts();
+    const cierre = (typeof _pvCierreMin === 'function') ? _pvCierreMin(hoy) : 960;
+    if (P._isTradingDate(new Date()) && p.h * 60 + p.mi >= cierre) {
+      const d = new Date(hoy + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10);
+    }
+    return hoy;
+  },
+  record(){
+    try {
+      if (typeof HOLDINGS === 'undefined' || typeof calcTotals !== 'function') return;
+      // Con las cotizaciones aún en vuelo el total es provisional: no se graba una cartera con él.
+      if (typeof _pvQuotesPending === 'function' && _pvQuotesPending()) return;
+      const T = calcTotals(); if (!T || !(T.total > 0)) return;
+      const k = this._clave(T); if (!k) return;
+      const arr = this.load(), last = arr[arr.length - 1];
+      if (last && last.k === k) return;
+      const h = {}; let c = (T.cash || 0) + (T.mm || 0);
+      for (const x of HOLDINGS) {
+        if (!x || !x.ticker || !(+x.qty > 0)) continue;
+        const tk = String(x.ticker).toUpperCase(), v = +calcH(x).mktVal || 0;
+        // Sin cierres posibles (sin precio en vivo, otra moneda, símbolo que Alpaca no sirve): fijo.
+        if (x.noLive || PORTIV_REF._fx(x) || !(+x.price > 0) || !_pvAlpacaOk(tk)) { c += v; continue; }
+        if (h[tk]) h[tk][0] += +x.qty; else h[tk] = [+x.qty, +x.price];
+      }
+      Object.keys(h).forEach(t => { h[t] = [+h[t][0].toFixed(6), +(+h[t][1]).toFixed(4)]; });
+      const date = this._efectiva();
+      const e = { date, value: +(+T.total).toFixed(2), s: PORTIV_CHART._closeDay(), h, c: +c.toFixed(2), k };
+      if (last && last.date >= date) {
+        if (arr.length === 1 && last.date === date) {
+          // La primera cartera grabada es la que había en el cierre anterior: se queda para ese día.
+          const d = new Date(date + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - 1);
+          last.date = d.toISOString().slice(0, 10); arr.push(e);
+        } else { e.date = last.date; arr[arr.length - 1] = e; }   // mismo cierre: gana la última
+      } else arr.push(e);
+      localStorage.setItem(this._LS, JSON.stringify(arr.slice(-this.MAX)));
+    } catch(e){}
+  },
+  // Valor de la cartera `e` al cierre de `iso`. null si falta algún cierre que debería existir.
+  valueAt(e, iso){
+    let v = +e.c || 0, fijo = 0;
+    for (const tk in e.h) {
+      const q = +e.h[tk][0], p = +e.h[tk][1];
+      if (!(q > 0)) continue;
+      const px = PORTIV_REF._cierre(tk, iso);
+      if (px == null) {
+        // Hay (o habrá) cierres para él pero no de ese día: no se inventa.
+        if (PORTIV_REF.data[tk] || !PORTIV_REF._sinDatos(tk)) return null;
+        fijo += q * p; v += q * p; continue;      // Alpaca no tiene cierres (fondo mutuo…): fijo
+      }
+      v += q * px;
+    }
+    if (v > 0 && fijo / v > 0.2) return null;
+    return v > 0 ? v : null;
+  },
+  // Carteras coherentes con su propio total: al cierre de la sesión en que se grabaron deben valer
+  // ±10 % de lo que valían al grabarlas. Un split posterior (acciones de antes × cierre ajustado)
+  // o una cartera a medio cargar no pasan y esos días se quedan con las lecturas.
+  validas(){
+    return this.load().filter(e => {
+      try { const m = this.valueAt(e, e.s || e.date); return !(m > 0) || Math.abs(m / e.value - 1) <= 0.10; }
+      catch(_){ return true; }
+    });
+  },
+};
+window.PORTIV_COMP = PORTIV_COMP;
+
+// ── LA CURVA SALE DE LOS CIERRES REALES (cartera sin saldos de broker) ───────────────────────
+//  Cada día hábil de la ventana vale Σ acciones que tenías ESE día × su cierre + efectivo:
+//  · días con cartera grabada (PORTIV_COMP) → esa cartera;
+//  · días anteriores a la primera grabada → esa primera cartera (o la de hoy) MIENTRAS tus
+//    lecturas de la app la confirmen (±4 %). Dos lecturas seguidas fuera = tenías otra cartera:
+//    desde ahí hacia atrás se queda la serie de lecturas de siempre (_pvSoloMercado la limpia).
+//  Al cambiar de cartera entre dos días, el tramo cuenta lo que movió el mercado a la cartera
+//  ANTERIOR (comprar con dinero nuevo no es ganar). Por eso la curva se encadena hacia atrás
+//  desde el último cierre: los días de tu cartera actual valen exacto lo que valían.
+//  Medido con la cartera de Rafael (28-nov): la lectura del 19-oct repetía la del viernes ($7,088.57)
+//  porque se grabó antes de abrir; con los cierres ese lunes vale $7,043.64.
+function _pvSerieCierres(pts, today, fromWin, desde){
+  if (!Array.isArray(pts) || typeof PORTIV_REF === 'undefined' || typeof PORTIV_COMP === 'undefined') return pts;
+  if (!PORTIV_REF.ready()) { try { PORTIV_REF.ensure(); } catch(e){} return pts; }
+  let B; try { B = PORTIV_REF.base(); } catch(e){ return pts; }
+  if (!(B.fija <= 0.2)) return pts;
+  const comps = PORTIV_COMP.validas();
+  // Antes del primer dato que existe no había cartera: no se inventan días.
+  let ini = null;
+  try { const d0 = PORTIV_CHART.loadDaily(); if (d0.length) ini = d0[0].date; } catch(e){}
+  if (comps.length && (!ini || comps[0].date < ini)) ini = comps[0].date;
+  if (!ini) return pts;
+  const habil = iso => { try { return PORTIV_CHART._isTradingDate(new Date(iso + 'T17:00:00Z')); } catch(e){ return true; } };
+  const sig = iso => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); };
+  const ant = iso => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); };
+  let lo = fromWin && fromWin > ini ? fromWin : ini;
+  if (desde && lo <= desde) lo = sig(desde);
+  // Base: la sesión que cerró justo antes de abrir la ventana (1S abierta en sábado → el viernes).
+  let base = lo;
+  for (let g = 0; g < 10 && !habil(base); g++) base = ant(base);
+  if (!habil(base) || base < ini || (desde && base <= desde)) { base = lo; while (base < today && !habil(base)) base = sig(base); }
+  const dias = [];
+  for (let d = base, g = 0; d < today && g < 1200; d = sig(d), g++) if (habil(d)) dias.push(d);
+  if (dias.length < 2) return pts;
+  // Cartera y valor de cada día.
+  const ref = [], v = [];
+  let j = -1;
+  dias.forEach(d => {
+    while (j + 1 < comps.length && comps[j + 1].date <= d) j++;
+    const e = j >= 0 ? comps[j] : (comps[0] || null);   // antes de la 1ª grabada: esa (o la de hoy)
+    ref.push(e);
+    v.push(e ? PORTIV_COMP.valueAt(e, d) : PORTIV_REF.valueAt(d, today, B));
+  });
+  const valCon = (e, d) => e ? PORTIV_COMP.valueAt(e, d) : PORTIV_REF.valueAt(d, today, B);
+  // Desde el último día hacia atrás, mientras haya cierres y las lecturas no contradigan.
+  const lect = {}; pts.forEach(p => { if (p && p.date) lect[p.date] = +p.value; });
+  const TOL = 0.04;
+  let i0 = dias.length, fuera = -1;
+  for (let i = dias.length - 1; i >= 0; i--) {
+    if (!(v[i] > 0)) break;
+    const L = lect[dias[i]];
+    if (L > 0 && Math.abs(L / v[i] - 1) > TOL) {
+      if (fuera >= 0) { i0 = fuera + 1; break; }   // dos seguidas: corta en la más reciente
+      fuera = i;
+    } else if (L > 0) fuera = -1;
+    i0 = i;
+  }
+  if (dias.length - i0 < 2) return pts;
+  // Encadenado hacia atrás desde el último cierre (valor exacto de la cartera de ese día).
+  const val = new Array(dias.length);
+  val[dias.length - 1] = v[dias.length - 1];
+  for (let i = dias.length - 2; i >= i0; i--) {
+    let m1 = v[i + 1];
+    if (ref[i] !== ref[i + 1]) { const x = valCon(ref[i], dias[i + 1]); if (x > 0) m1 = x; }
+    val[i] = val[i + 1] * v[i] / m1;
+  }
+  const MON = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
+  const lbl = iso => { const d = new Date(iso + 'T12:00:00'); return `${d.getDate()} ${MON[d.getMonth()]}`; };
+  const d0 = dias[i0];
+  const out = pts.filter(p => p && p.date && p.date < d0);
+  for (let i = i0; i < dias.length; i++) out.push({ date: dias[i], value: +val[i].toFixed(2), label: lbl(dias[i]), _mk: true });
+  pts.forEach(p => { if (p && p.date && p.date >= today) out.push(p); });   // la lectura de hoy (la pisa el total en vivo)
+  return out;
+}
+
 // ── RENDIMIENTO SÓLO POR MERCADO ─────────────────────────────────────────────────────────
 //  Una serie de VALOR (saldo del broker, lecturas de la app, gráfica importada) sube y baja
 //  también por dinero que entra o sale, y a veces por un dato malo. Pintada tal cual, eso sale
@@ -23005,12 +23260,18 @@ function _pvSoloMercado(pts, today){
   if (!PORTIV_REF.ready()) { try { PORTIV_REF.ensure(); } catch(e){} return 0; }
   try { PORTIV_REF.ensure(); } catch(e){}   // TTL: refresca los cierres en 2º plano
   let B; try { B = PORTIV_REF.base(); } catch(e){ return 0; }
+  // Con más de un 20 % de la cartera sin cierres (tratado como fijo) «lo que movió el mercado» no
+  // es fiable para juzgar tramos: mejor no tocar la serie.
+  if (!(B.fija <= 0.2)) return 0;
   const mv = pts.map(p => PORTIV_REF.valueAt(p.date, today, B));
   const r = [];
   let n = 0;
   for (let i = 1; i < pts.length; i++) {
     const a = +pts[i-1].value, b = +pts[i].value;
     let rr = (a > 0 && b > 0) ? b / a : 1;
+    // Tramo entre dos cierres calculados con tu cartera de cada día (_pvSerieCierres): ya es sólo
+    // mercado, y juzgarlo con la cartera de HOY lo estropearía si entonces tenías otra.
+    if (pts[i-1]._mk && pts[i]._mk) { r.push(rr); continue; }
     if (mv[i-1] > 0 && mv[i] > 0) {
       const rm = mv[i] / mv[i-1];
       const dias = Math.max(1, Math.round((new Date(pts[i].date+'T12:00:00') - new Date(pts[i-1].date+'T12:00:00')) / 86400000));
@@ -23032,6 +23293,7 @@ function _pvRellenoMercado(pts, today, habil){
   if (!Array.isArray(pts) || pts.length < 2) return pts;
   if (typeof PORTIV_REF === 'undefined' || !PORTIV_REF.ready()) return pts;
   let B; try { B = PORTIV_REF.base(); } catch(e){ return pts; }
+  if (!(B.fija <= 0.5)) return pts;   // media cartera sin cierres: el relleno sería casi una recta
   const MON = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
   const lbl = iso => { const d = new Date(iso + 'T12:00:00'); return `${d.getDate()} ${MON[d.getMonth()]}`; };
   const out = [pts[0]];
@@ -24316,7 +24578,9 @@ function initPerfChart() {
     let _snap = JSON.parse(localStorage.getItem('pv_perf_snap_1M') || 'null');
     // v3 (14-nov): las v2 pudieron guardar la sesión intradía como «1M». v4 (23-nov): las v3 pudieron
     // calcularse con cierres de mercado atrasados (tramos reales aplanados por _pvSoloMercado).
-    if (_snap && _snap.v !== 4) _snap = null;
+    // v5 (28-nov): la curva sale de los cierres reales de tus posiciones (_pvSerieCierres) y el inicio
+    // de cada período ya no se calcula aparte (antes el mismo día valía distinto en 1M y en 3M).
+    if (_snap && _snap.v !== 5) _snap = null;
     const _day = (typeof PORTIV_CHART !== 'undefined') ? PORTIV_CHART._todayET() : '';
     if (_snap && _snap.day === _day && Array.isArray(_snap.values) && _snap.values.length > 2) d = _snap;
     // PRIMERA APERTURA DEL DÍA: la foto es de la sesión ANTERIOR, así que el gate de arriba la
@@ -25321,7 +25585,7 @@ function setPeriodData(period, ds, updMode) {
     if ((period === '1M' || period === '1D') && !ds._provisional && !(period === '1M' && _hhmm)) {
       const _day = (typeof PORTIV_CHART !== 'undefined') ? PORTIV_CHART._todayET() : '';
       localStorage.setItem('pv_perf_snap_' + period, JSON.stringify({
-        v: period === '1M' ? 4 : 2, day: _day, labels: ds.labels, values: ds.values,
+        v: period === '1M' ? 5 : 2, day: _day, labels: ds.labels, values: ds.values,
         change: ds.change, changePct: ds.changePct, since: ds.since || '',
       }));
     }
@@ -26433,7 +26697,9 @@ async function _alpacaIntradayBars(tickers, timeoutMs = 12000, dayISO, extOut){
 // día en curso lo pone el precio en vivo. `start` es el día 1 de un mes → la URL (clave de
 // caché del proxy, 6 h para 1Day) es la misma para todos durante un mes. 12 símbolos por
 // petición × ~525 sesiones queda bajo el `limit` de una sola página de Alpaca.
-async function _alpacaDailyBars(tickers, startISO, timeoutMs = 12000){
+// `respondidos` (Set, opcional): símbolos cuyo lote contestó completo (sin página siguiente). Si uno
+// de ellos no trae velas es que Alpaca no tiene cierres para él, no que la petición fallara.
+async function _alpacaDailyBars(tickers, startISO, timeoutMs = 12000, respondidos){
   const out = {};
   // Sólo símbolos que Alpaca acepta (acciones/ETF de EE. UU., «BRK-B»). Uno inválido —«2222.SR»,
   // «BTC-USD», un fondo con dígitos— hacía que Alpaca rechazara (400) el lote ENTERO y la 1D o la
@@ -26451,6 +26717,7 @@ async function _alpacaDailyBars(tickers, startISO, timeoutMs = 12000){
     try { d = await _alpacaFetch('/v2/stocks/bars?' + qs, timeoutMs); } catch(e){}
     const bars = (d && d.bars && typeof d.bars === 'object') ? d.bars : null;
     if (!bars) continue;
+    if (respondidos && !d.next_page_token) grp.forEach(s => respondidos.add(s));
     for (const sym of grp) {
       const arr = bars[sym] || bars[sym.replace('.', '/')];
       if (!Array.isArray(arr) || !arr.length) continue;
@@ -44587,7 +44854,10 @@ if (document.readyState === 'loading') {
   var _APP_SYNC_EXACT  = ['nm_ai_cache_v1', 'pv_profile_local', 'portiv_mover_why_v1',
     // BROKER REAL: el historial diario acumulado de la gráfica + prev-close viajan con la
     // cuenta → los "dibujos" de la gráfica y los % se conservan entre dispositivos y sesiones.
-    'portiv_daily_v2', 'portiv_daily_history_v1', 'portiv_prev_close_v1', 'stock_ai_analysis_v1', 'portiv_profile_v1'];
+    'portiv_daily_v2', 'portiv_daily_history_v1', 'portiv_prev_close_v1', 'stock_ai_analysis_v1', 'portiv_profile_v1',
+    // Qué cartera tenías cada día (PORTIV_COMP): sin ella, en otro dispositivo la curva vuelve a
+    // las lecturas sueltas de la app.
+    'portiv_comp_v1'];
   var _APP_SYNC_PREFIX = ['pv_profile_', 'weekly_outlook_', 'week_top_'];
   function _appKeyShouldSync(k){
     if (!k) return false;
@@ -44619,7 +44889,7 @@ if (document.readyState === 'loading') {
   var _PV_WEEKLY_KEEP      = 3;        // semanas recientes por prefijo (las claves llevan `AAAA-Www`)
   function _appKeyPriority(k){
     if (k === 'pv_profile_local' || k === 'portiv_profile_v1' || k.indexOf('pv_profile_') === 0) return 0;
-    if (k === 'portiv_prev_close_v1' || k === 'portiv_daily_v2' || k === 'portiv_daily_history_v1') return 1;
+    if (k === 'portiv_prev_close_v1' || k === 'portiv_daily_v2' || k === 'portiv_daily_history_v1' || k === 'portiv_comp_v1') return 1;
     if (k === 'portiv_mover_why_v1') return 2;
     if (k === 'stock_ai_analysis_v1' || k === 'nm_ai_cache_v1') return 3;
     return 4;   // weekly_outlook_* · week_top_*
@@ -44668,16 +44938,17 @@ if (document.readyState === 'loading') {
   // días" en cuentas con semanas de uso.
   // Se fusiona por FECHA: la unión de las dos copias, nunca menos. No se inventa ningún día —
   // un día sin dato sigue sin dato; sólo se deja de borrar lo que sí se midió.
-  var _PV_DATED_MERGE = { 'portiv_daily_history_v1': 1, 'portiv_daily_v2': 1 };
+  var _PV_DATED_MERGE = { 'portiv_daily_history_v1': 1, 'portiv_daily_v2': 1, 'portiv_comp_v1': 1 };
   function _pvMergeDatedSeries(localStr, remoteStr, max){
     function parse(s){ try { var a = JSON.parse(s || '[]'); return Array.isArray(a) ? a : []; } catch(e){ return []; } }
     function ok(p){ return p && /^\d{4}-\d{2}-\d{2}$/.test(p.date) && typeof p.value === 'number' && isFinite(p.value) && p.value > 0; }
     var out = {};
     // Primero la nube, después lo local: ante la MISMA fecha manda el dato de este
     // dispositivo (es el que se está escribiendo en vivo hoy) y así no oscila entre sesiones.
-    parse(remoteStr).forEach(function(p){ if (ok(p)) out[p.date] = +p.value; });
-    parse(localStr).forEach(function(p){ if (ok(p)) out[p.date] = +p.value; });
-    var arr = Object.keys(out).sort().map(function(d){ return { date: d, value: out[d] }; });
+    // Se conserva la entrada entera (las carteras de PORTIV_COMP llevan h/c/s además de value).
+    parse(remoteStr).forEach(function(p){ if (ok(p)) out[p.date] = p; });
+    parse(localStr).forEach(function(p){ if (ok(p)) out[p.date] = p; });
+    var arr = Object.keys(out).sort().map(function(d){ var o = {}; for (var k in out[d]) o[k] = out[d][k]; o.date = d; o.value = +out[d].value; return o; });
     if (max && arr.length > max) arr = arr.slice(-max);
     return JSON.stringify(arr);
   }
