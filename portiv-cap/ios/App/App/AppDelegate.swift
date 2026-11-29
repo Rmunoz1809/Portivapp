@@ -28,6 +28,13 @@ class PortivViewController: CAPBridgeViewController {
         scrollView.bounces = false
         scrollView.alwaysBounceVertical = false
         scrollView.alwaysBounceHorizontal = false
+        // iOS 26 (29 nov 2026): el borde superior del scroll lleva un difuminado claro bajo la
+        // barra de estado en cuanto la página baja un poco, y sobre las cabeceras azul marino se
+        // veía como una franja blanca arriba (Configuración en iPhone). Las cabeceras ya pintan
+        // ese hueco; el efecto sobra.
+        if #available(iOS 26.0, *) {
+            scrollView.topEdgeEffect.isHidden = true
+        }
     }
 
     // Plugins nativos propios del target App (no vienen de npm, así que `cap sync` no
