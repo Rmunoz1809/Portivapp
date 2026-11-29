@@ -9,7 +9,7 @@
 <!-- Sello de la versión web. SUBIRLO en cada deploy (AAAAMMDD-HHMM): al entrar, la web compara
      el suyo con el publicado (2 KB por Range, sin caché) y, si hay uno más nuevo, se recarga una
      vez. GitHub Pages sirve con max-age=600 y antes se veía la versión vieja hasta 10 min. -->
-<meta name="pv-build" content="20261128-1905">
+<meta name="pv-build" content="20261128-1812">
 <script>
 (function(){
   var h = location.hostname;
@@ -12842,7 +12842,64 @@ function _canonicalSector(ticker){
 // 52 semanas nunca puede estar muy por ENCIMA del precio de hoy; si lo está, las cifras son de
 // otra clase y esa caché (local o de la nube, escrita antes de _pvShareClassFix) se descarta.
 window._pvInfoClaseMezclada = function(info){ return _pvCorduraMala(info); };
-window._pvInfoCompleto = function(info){ return !!(info && info.__m && typeof info.__m === 'object') && !window._pvInfoClaseMezclada(info); };
+// CAPITALIZACIÓN EN DÓLARES (28 nov 2026). Finnhub da el perfil y /stock/metric de un ADR con
+// las cifras de la acción MADRE en SU moneda: DSCSY (Disco) sale en yenes, TSM en dólares
+// taiwaneses, NVO en coronas danesas, TM en yenes. La ficha pintaba «$4.58T» para Disco
+// (son ¥4,58 billones ≈ 29.000 M$) y «$55.6T» para TSMC. Las cifras TOTALES (capitalización,
+// valor empresa) se pasan a USD con el tipo de cambio del día; las ratios no tienen moneda, y
+// las cifras por acción ya las anula _pvCordura (son de la acción madre, no del ADR).
+// Fuentes sin clave ni licencia restrictiva: BCE vía Frankfurter (manda donde cubre) y, para
+// lo que el BCE no publica (TWD, etc.), la tabla CC0 de fawazahmed0. Sin tipo → «—», nunca un
+// número en la moneda equivocada.
+// `finCcy` marca las `info` ya convertidas. Una guardada antes (sin la marca) cuya
+// capitalización no cuadra con precio × acciones (>3×) está en moneda local: se ignora y se
+// vuelve a pedir, una sola vez, porque la nueva ya lleva la marca.
+const _PV_FX_LS = 'portiv_fx_usd_v1', _PV_FX_TTL = 12 * 60 * 60 * 1000;
+let _pvFxMem = null, _pvFxVivo = null;
+async function _pvFxTabla(){
+  if (_pvFxMem && Date.now() - _pvFxMem.ts < _PV_FX_TTL) return _pvFxMem.r;
+  try {
+    const e = JSON.parse(localStorage.getItem(_PV_FX_LS) || 'null');
+    if (e && e.r && Date.now() - (e.ts || 0) < _PV_FX_TTL) { _pvFxMem = e; return e.r; }
+  } catch(e){}
+  if (_pvFxVivo) return _pvFxVivo;
+  const _get = async url => {
+    const c = new AbortController(), t = setTimeout(() => c.abort(), 6000);
+    try { const x = await fetch(url, { signal: c.signal }); return x.ok ? await x.json() : null; }
+    catch(e){ return null; } finally { clearTimeout(t); }
+  };
+  _pvFxVivo = (async () => {
+    const [bce, alt] = await Promise.all([
+      _get('https://api.frankfurter.dev/v1/latest?base=USD'),
+      _get('https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.min.json'),
+    ]);
+    const r = {};   // r.JPY = yenes por 1 USD
+    if (alt && alt.usd) Object.keys(alt.usd).forEach(k => { const v = +alt.usd[k]; if (v > 0) r[k.toUpperCase()] = v; });
+    if (bce && bce.rates) Object.keys(bce.rates).forEach(k => { const v = +bce.rates[k]; if (v > 0) r[k] = v; });
+    if (!Object.keys(r).length) return null;
+    _pvFxMem = { ts: Date.now(), r };
+    try { localStorage.setItem(_PV_FX_LS, JSON.stringify(_pvFxMem)); } catch(e){}
+    return r;
+  })().finally(() => { _pvFxVivo = null; });
+  return _pvFxVivo;
+}
+// Cuántos USD vale 1 unidad de `ccy` (null si no hay tipo).
+async function _pvUsdPor(ccy){
+  let c = String(ccy || 'USD').toUpperCase(), k = 1;
+  if (c === 'GBX' || c === 'GBP.') { c = 'GBP'; k = 0.01; }   // peniques
+  if (c === 'USD') return k;
+  const t = await _pvFxTabla();
+  const v = t && +t[c];
+  return v > 0 ? k / v : null;
+}
+function _pvInfoMonedaVieja(info){
+  try {
+    if (!info || info.finCcy) return false;
+    const px = +info.regularMarketPrice, sh = +info.shareOutstanding, mc = +info.marketCap;
+    return px > 0 && sh > 0 && mc > 0 && mc / (px * sh * 1e6) > 3;
+  } catch(e){ return false; }
+}
+window._pvInfoCompleto = function(info){ return !!(info && info.__m && typeof info.__m === 'object') && !window._pvInfoClaseMezclada(info) && !_pvInfoMonedaVieja(info); };
 const _INFO_LS  = 'portiv_info_cache_v2';   // v2: los v1 se guardaron sin __m (el objeto de métricas crudo de Finnhub que lee el motor sectorial); sin él el análisis cae a las ~20 métricas normalizadas y vuelve a parecer el genérico
 const _INFO_TTL = 12 * 60 * 60 * 1000;
 const _INFO_CACHE = {};
@@ -26965,8 +27022,14 @@ async function _apiCallRaw(params, timeoutMs = 15000) {
     const prof = (profile && profile.name)
       ? profile
       : { name: ticker, finnhubIndustry: '', country: 'US', shareOutstanding: null, ipo: null, marketCapitalization: 0 };
-    const m = metricsData?.metric || {};
-    const mc = (prof.marketCapitalization || 0) * 1e6;
+    // Cifras totales en la moneda de la acción madre (ADR) → USD (ver _pvUsdPor).
+    const m = Object.assign({}, metricsData?.metric || {});
+    const finCcy = String((profile && profile.currency) || 'USD').toUpperCase();
+    const usdPor = finCcy === 'USD' ? 1 : await _pvUsdPor(finCcy).catch(() => null);
+    if (usdPor !== 1) ['marketCapitalization', 'enterpriseValue'].forEach(k => {
+      if (typeof m[k] === 'number') m[k] = usdPor ? Math.round(m[k] * usdPor * 100) / 100 : null;
+    });
+    const mc = usdPor ? (prof.marketCapitalization || 0) * 1e6 * usdPor : null;
 
     // Consenso analistas: convertir buy/hold/sell counts a escala 1-5 (1=Strong Buy)
     let recommendationMean = null, numberOfAnalystOpinions = 0;
@@ -27052,6 +27115,8 @@ async function _apiCallRaw(params, timeoutMs = 15000) {
       // resto, que es justo donde viven las métricas propias de cada sector (P/valor
       // tangible, payout, rotación de inventario, medias de 5 años, fuerza relativa...).
       __m:                 m,
+      // Moneda en que Finnhub dio las cifras de la empresa; marketCap y __m ya van en USD.
+      finCcy:              finCcy,
       // Perfil o métricas que FALLARON (null = la llamada no respondió; un ETF responde vacío,
       // no null). Una `info` parcial sirve para pintar ahora, pero no se guarda en ninguna
       // caché ni sustituye a una completa: se quedaba 12-24 h sin nombre, sector ni métricas.
