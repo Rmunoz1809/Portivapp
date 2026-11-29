@@ -9,7 +9,7 @@
 <!-- Sello de la versión web. SUBIRLO en cada deploy (AAAAMMDD-HHMM): al entrar, la web compara
      el suyo con el publicado (2 KB por Range, sin caché) y, si hay uno más nuevo, se recarga una
      vez. GitHub Pages sirve con max-age=600 y antes se veía la versión vieja hasta 10 min. -->
-<meta name="pv-build" content="20261129-1307">
+<meta name="pv-build" content="20261129-1311">
 <script>
 (function(){
   var h = location.hostname;
@@ -47592,12 +47592,27 @@ html body #pvProWall .pvw-code-in:focus { border-color:var(--w-navy); }
     if (codeIn) codeIn.addEventListener('keydown', function(e){ if (e.key === 'Enter') { e.preventDefault(); redeem(); } });
     if (codeIn) codeIn.addEventListener('input', function(){ if (!st.busy && msgEl.classList.contains('err')) msg(''); });
     function paintCode(){ if (codeBox) codeBox.hidden = false; }
-    // Plegado → abierto: la línea pequeña se cambia por el campo. El teclado NO sale solo (el
-    // dueño, 29 nov 2026): aparece cuando el usuario toca el campo.
+    // Plegado → abierto: la línea pequeña CRECE hasta el cuadro (su alto va de la línea al
+    // cuadro, misma curva EASE del muro) y el texto, el campo y el botón entran en cascada. Sin
+    // movimiento si el sistema lo pide. El teclado NO sale solo (el dueño, 29 nov 2026).
     function openCode(){
       var tog = w.querySelector('.pvw-code-tog'), body = w.querySelector('.pvw-code-body');
-      if (!tog || !body) return;
+      if (!tog || !body || !body.hidden) return;
+      var h0 = tog.offsetHeight;
       tog.hidden = true; tog.setAttribute('aria-expanded', 'true'); body.hidden = false;
+      if (!reduced() && body.animate) {
+        try {
+          var h1 = body.offsetHeight;
+          body.style.overflow = 'hidden';
+          var a = body.animate([{ height: h0 + 'px' }, { height: h1 + 'px' }], { duration: 320, easing: EASE });
+          a.onfinish = a.oncancel = function(){ body.style.overflow = ''; };
+          var kids = body.children;
+          for (var i = 0; i < kids.length; i++) {
+            kids[i].animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }],
+              { duration: 280, delay: 70 + i * 60, easing: EASE, fill: 'backwards' });
+          }
+        } catch(e){ body.style.overflow = ''; }
+      }
       try { body.scrollIntoView({ block:'nearest', behavior: reduced() ? 'auto' : 'smooth' }); } catch(e){}
     }
     function render(){
