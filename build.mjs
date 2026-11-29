@@ -201,6 +201,10 @@ async function build() {
   try {
     await fs.cp(path.join(ROOT, 'intro'), path.join(ROOT, 'dist', 'intro'), { recursive: true });
   } catch (e) { console.warn('  ! no se pudo copiar intro/:', e.message); }
+  // Panel y dashboard de creadores (portivapp.com/creadores/): nunca se copiaban y daban 404.
+  try {
+    await fs.cp(path.join(ROOT, 'creadores'), path.join(ROOT, 'dist', 'creadores'), { recursive: true });
+  } catch (e) { console.warn('  ! no se pudo copiar creadores/:', e.message); }
 
   const outBytes = Buffer.byteLength(out);
   const [gzSrc, gzOut] = await Promise.all([gzip(src), gzip(out)]);
