@@ -9,7 +9,7 @@
 <!-- Sello de la versión web. SUBIRLO en cada deploy (AAAAMMDD-HHMM): al entrar, la web compara
      el suyo con el publicado (2 KB por Range, sin caché) y, si hay uno más nuevo, se recarga una
      vez. GitHub Pages sirve con max-age=600 y antes se veía la versión vieja hasta 10 min. -->
-<meta name="pv-build" content="20261128-1914">
+<meta name="pv-build" content="20261129-1150">
 <script>
 (function(){
   var h = location.hostname;
@@ -47495,7 +47495,7 @@ html body #pvProWall .pvw-code-in:focus { border-color:var(--w-navy); }
       +       '<button type="button" class="pvw-link" data-pvw="privacy">Privacidad</button>'
       +       (WEB ? '<span class="pvw-dot" aria-hidden="true">·</span><button type="button" class="pvw-link" data-pvw="refunds">Reembolsos</button>' : '')
       +     '</div>'
-      // Código de creador. App: el botón abre la hoja de canje de Apple (ahí se escribe el código);
+      // Código de creador. App: el botón abre la página de canje de la App Store (ahí se escribe el código);
       // el texto se pinta en paintCode() cuando se sabe si aún tiene la prueba de 14 días. Web: se
       // escribe aquí y se abre el canje de la App Store con el código ya puesto (ver redeem()).
       +     (WEB
@@ -47757,26 +47757,19 @@ html body #pvProWall .pvw-code-in:focus { border-color:var(--w-navy); }
       msg('Canjea ' + code + ' en la App Store con tu Apple ID. Luego entra a la app de Portiv con esta misma cuenta y Portiv Pro se activa también aquí.', false);
       watchRedeem();
     }
+    // App (iPhone, iPad y Mac): página oficial de canje de la App Store. La hoja de StoreKit 1
+    // (Purchases.presentCodeRedemptionSheet) no aparecía en iPad ni en el simulador y no daba
+    // error, así que el botón quedaba muerto (29 nov 2026). En una URL externa Capacitor sale a la
+    // App Store (UIApplication.open) sin mover el WebView; al volver, watchRedeem cierra el muro.
     function redeem(){
       if (st.busy) return;
       msg('');
       if (WEB) { redeemWeb(); return; }
-      getIap().then(function(x){
-        if (!x || typeof x.redeemCode !== 'function') return 'error';
-        return x.redeemCode();
-      }).then(function(r){
-        if (st.closing) return;
-        if (r === 'mac') {
-          var C = window.Capacitor && window.Capacitor.Plugins;
-          try { if (C && C.App && typeof C.App.openUrl === 'function') C.App.openUrl({ url: REDEEM_URL }); else window.location.href = REDEEM_URL; }
-          catch(e){ try { window.location.href = REDEEM_URL; } catch(e2){} }
-          msg('Escribe tu código en la App Store. Al volver, Portiv Pro se activa solo.', false);
-        } else if (r !== 'sheet') {
-          msg('No pudimos abrir el canje de códigos. Vuelve a intentarlo en un momento.', true);
-          return;
-        }
-        watchRedeem();
-      }, function(){ if (!st.closing) msg('No pudimos abrir el canje de códigos. Vuelve a intentarlo en un momento.', true); });
+      try { window.location.href = REDEEM_URL; }
+      catch(e){ msg('No pudimos abrir el canje de códigos. Vuelve a intentarlo en un momento.', true); return; }
+      msg('Escribe el código del creador en la App Store. Al volver a Portiv, Portiv Pro se activa solo.', false);
+      if (!st.iap) getIap().catch(function(){});
+      watchRedeem();
     }
     var redeemTimer = null;
     function watchRedeem(){
