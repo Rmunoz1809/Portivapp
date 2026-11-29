@@ -9,7 +9,7 @@
 <!-- Sello de la versión web. SUBIRLO en cada deploy (AAAAMMDD-HHMM): al entrar, la web compara
      el suyo con el publicado (2 KB por Range, sin caché) y, si hay uno más nuevo, se recarga una
      vez. GitHub Pages sirve con max-age=600 y antes se veía la versión vieja hasta 10 min. -->
-<meta name="pv-build" content="20261129-1158">
+<meta name="pv-build" content="20261129-1216">
 <script>
 (function(){
   var h = location.hostname;
@@ -51940,15 +51940,16 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
 
 /* Entrada de cada diapositiva: título, texto, puntos y lista entran escalonados desde
    el lado hacia el que se avanza (derecha al seguir, izquierda al volver). */
-#pvSlidesOv.pvs-first .pvs-head > *, #pvSlidesOv.pvs-first .pvs-b{
+/* 29-nov: también en la web (antes solo en el primer arranque nativo, y allí el texto cambiaba de golpe). */
+#pvSlidesOv .pvs-head > *, #pvSlidesOv .pvs-b{
   animation:pvsInF .55s cubic-bezier(.22,1,.36,1) both;
 }
-#pvSlidesOv.pvs-first.pvs-bwd .pvs-head > *, #pvSlidesOv.pvs-first.pvs-bwd .pvs-b{ animation-name:pvsInB; }
-#pvSlidesOv.pvs-first .pvs-head > :nth-child(2){ animation-delay:.06s }
-#pvSlidesOv.pvs-first .pvs-head > :nth-child(3){ animation-delay:.12s }
-#pvSlidesOv.pvs-first .pvs-b:nth-child(1){ animation-delay:.1s }
-#pvSlidesOv.pvs-first .pvs-b:nth-child(2){ animation-delay:.16s }
-#pvSlidesOv.pvs-first .pvs-b:nth-child(3){ animation-delay:.22s }
+#pvSlidesOv.pvs-bwd .pvs-head > *, #pvSlidesOv.pvs-bwd .pvs-b{ animation-name:pvsInB; }
+#pvSlidesOv .pvs-head > :nth-child(2){ animation-delay:.06s }
+#pvSlidesOv .pvs-head > :nth-child(3){ animation-delay:.12s }
+#pvSlidesOv .pvs-b:nth-child(1){ animation-delay:.1s }
+#pvSlidesOv .pvs-b:nth-child(2){ animation-delay:.16s }
+#pvSlidesOv .pvs-b:nth-child(3){ animation-delay:.22s }
 @keyframes pvsInF{ from{ opacity:0; transform:translateX(26px) } to{ opacity:1; transform:none } }
 @keyframes pvsInB{ from{ opacity:0; transform:translateX(-26px) } to{ opacity:1; transform:none } }
 /* Los botones y «Saltar» aparecen una sola vez, al salir del splash. */
@@ -51961,7 +51962,7 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
 #pvSlidesOv.pvs-first.pvs-leaving{ animation:pvsLeave .5s cubic-bezier(.4,0,.2,1) forwards; pointer-events:none; }
 @keyframes pvsLeave{ to{ opacity:0; transform:translateY(-18px) scale(.985) } }
 @media (prefers-reduced-motion:reduce){
-  .pvs-splash, .pvs-splash *, #pvSlidesOv.pvs-first .pvs-head > *, #pvSlidesOv.pvs-first .pvs-b,
+  .pvs-splash, .pvs-splash *, #pvSlidesOv .pvs-head > *, #pvSlidesOv .pvs-b,
   #pvSlidesOv.pvs-first .pvs-ctrl, #pvSlidesOv.pvs-first .pvs-skip{ animation-duration:.01s !important; animation-delay:0s !important; }
   #pvSlidesOv.pvs-first.pvs-leaving{ animation:none; opacity:0; }
 }
@@ -52045,6 +52046,14 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
 #pvSlidesOv .pvd-bar{ position:absolute; display:block; filter:drop-shadow(0 8px 14px rgba(11,28,48,.16)) drop-shadow(0 1px 3px rgba(11,28,48,.08)); }
 #pvSlidesOv .pvd-mac .pvd-area{ position:relative; flex:1; min-height:0; overflow:hidden; }
 #pvSlidesOv .pvd-mac .pvd-area > .pvd-img{ height:100%; }
+/* Pantalla intercambiable (29-nov): cada captura va en su capa .pvd-shot. Al pasar de diapositiva el
+   marco del aparato se queda y solo la pantalla cambia con un fundido, cuando la captura nueva ya
+   está decodificada. Antes se repintaba el aparato entero (opacidad 0 y otra vez pvsRise) y la
+   pantalla salía vacía 100-250 ms mientras bajaba la imagen: el «pantallazo». */
+#pvSlidesOv .pvd-shot{ position:absolute; inset:0; overflow:hidden; }
+#pvSlidesOv .pvd-shot.pvd-wait{ opacity:0; }
+#pvSlidesOv .pvd-shot > .pvd-img{ height:100%; }
+#pvSlidesOv .pvd-sb, #pvSlidesOv .pvd-home, #pvSlidesOv .pvd-island{ z-index:2; }
 @media (prefers-reduced-motion:reduce){ #pvSlidesOv .pvd{ animation:none; } #pvSlidesOv .pvd-c{ animation:none !important; } }
 /* iPad (y tabletas): columna más ancha, letra más grande y un iPad que llena el hueco (14-nov:
    «pon más grandes las letras y el iPad»). La columna de 720 px dejaba el aparato en ~580 px. */
@@ -53792,9 +53801,68 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
         ${m.length > 2 ? `<img class="pvd-bar" src="${base}-b.png" alt="" draggable="false" style="left:${m[2]}px;top:${m[3]}px;width:${m[4]}px;height:${m[5]}px">` : ''}
       </div>`;
   }
+  // ── Capturas: precarga y capa intercambiable (29-nov) ──
+  function _shotUrls(k, s){
+    const M = _PVD_SC[k], m = M && M.s[s.img], base = 'intro/' + k + '-' + s.img;
+    if (!m) return [base + '.jpg'];
+    const u = [base + '-c.jpg', base + '-t.jpg'];
+    if (m.length > 2) u.push(base + '-b.png');
+    return u;
+  }
+  const _imgCache = {};
+  function _loadImg(src){
+    if (!_imgCache[src]) {
+      _imgCache[src] = new Promise(res => {
+        const im = new Image();
+        im.decoding = 'async';
+        const ok = () => { if (im.decode) im.decode().then(res, res); else res(); };
+        im.onload = ok; im.onerror = () => res();
+        im.src = src;
+        if (im.complete && im.naturalWidth) ok();
+      });
+    }
+    return _imgCache[src];
+  }
+  // Lista para pintarse = todas sus imágenes decodificadas (o, como mucho, 2,5 s de espera).
+  function _shotReady(k, s){
+    return Promise.race([Promise.all(_shotUrls(k, s).map(_loadImg)), new Promise(r => setTimeout(r, 2500))]);
+  }
+  // Precarga: primero la diapositiva actual, luego la siguiente y después el resto.
+  function _preload(k){
+    const order = SLIDES.map((_, j) => (_i + j) % SLIDES.length);
+    order.reduce((p, j) => p.then(() => _shotReady(k, SLIDES[j])), Promise.resolve());
+  }
+  function _shotHtml(k, s){ return `<div class="pvd-shot pvd-wait" data-img="${s.img}">${_screenHtml(k, s)}</div>`; }
+  // Revela una capa ya cargada: fundido y la animación de desplazamiento arranca desde cero.
+  function _showShot(el, fade){
+    if (!el || !el.isConnected) return Promise.resolve();
+    el.querySelectorAll('.pvs-scroll').forEach(sc => { sc.style.animation = 'none'; void sc.offsetWidth; sc.style.animation = ''; });
+    el.classList.remove('pvd-wait');
+    if (!fade || !el.animate || (window.PVM && PVM.reduced && PVM.reduced())) return Promise.resolve();
+    const a = el.animate([{ opacity: 0, transform: 'scale(1.012)' }, { opacity: 1, transform: 'none' }],
+                         { duration: 340, easing: 'cubic-bezier(.22,1,.36,1)' });
+    // En una pestaña en segundo plano el fundido puede no avanzar: a los 420 ms se da por hecho.
+    return Promise.race([a.finished.catch(() => {}), new Promise(r => setTimeout(r, 420))]);
+  }
+  let _swapGen = 0;
+  function _swapShot(dev, k, s){
+    const gen = ++_swapGen;
+    const host = dev.querySelector('.pvd-area') || dev.querySelector('.pvd-scr');
+    const tmp = document.createElement('div'); tmp.innerHTML = _shotHtml(k, s);
+    const el = tmp.firstElementChild;
+    host.insertBefore(el, host.querySelector('.pvd-sb') || null);
+    _fitDevice();
+    _shotReady(k, s).then(() => {
+      if (gen !== _swapGen) { el.remove(); return; }            // ya se pidió otra diapositiva
+      return _showShot(el, true).then(() => {
+        if (gen !== _swapGen) return;
+        host.querySelectorAll('.pvd-shot').forEach(o => { if (o !== el) o.remove(); });
+      });
+    });
+  }
   function _device(s){
     const k = _kind();
-    const img = _screenHtml(k, s);
+    const img = _shotHtml(k, s);
     if (k === 'mac') return `<div class="pvd pvd-mac" data-k="mac"><div class="pvd-lid"><div class="pvd-scr">
         <div class="pvd-menu"><span class="pvd-ml"><svg viewBox="0 0 14 17" aria-hidden="true"><path fill="currentColor" d="M11.6 9c0-2.2 1.8-3.2 1.9-3.3-1-1.5-2.6-1.7-3.2-1.7-1.4-.1-2.6.8-3.3.8-.7 0-1.7-.8-2.8-.8C2.8 4 1.4 4.9.7 6.3c-1.5 2.6-.4 6.5 1.1 8.6.7 1 1.5 2.2 2.6 2.1 1-.1 1.4-.7 2.7-.7s1.6.7 2.7.7c1.1 0 1.8-1 2.5-2.1.8-1.2 1.1-2.3 1.1-2.4 0 0-2.3-.9-2.3-3.5zM9.5 2.6c.6-.7 1-1.7.9-2.6-.8 0-1.9.6-2.5 1.3-.5.6-1 1.6-.9 2.5.9.1 1.9-.5 2.5-1.2z"/></svg><b>Portiv</b><span>Archivo</span><span>Edición</span><span>Visualización</span><span>Ventana</span><span>Ayuda</span></span>
         <span class="pvd-mr"><span>vie 14 nov</span><span>9:41</span></span></div>
@@ -53832,9 +53900,8 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
     d.style.width = w + 'px'; d.style.fontSize = (w / (P.div || 100)) + 'px';
     d.classList.toggle('pvd-bleed', bleed);
     // El visor desplazable (px de la captura) se escala al ancho real de su pantalla.
-    const vp = d.querySelector('.pvd-vp');
-    if (vp){ const box = vp.parentElement; const z = box.clientWidth / (parseFloat(vp.style.width) || 1);
-      if (z > 0) vp.style.transform = 'scale(' + z.toFixed(5) + ')'; }
+    d.querySelectorAll('.pvd-vp').forEach(vp => { const box = vp.parentElement; const z = box.clientWidth / (parseFloat(vp.style.width) || 1);
+      if (z > 0) vp.style.transform = 'scale(' + z.toFixed(5) + ')'; });
   }
 
   function _render(){
@@ -53850,8 +53917,20 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
     bul.style.display = s.bullets ? '' : 'none';
     bul.innerHTML = (s.bullets || []).map(b =>
       `<div class="pvs-b"><span class="pvs-b-d"></span><div><div class="pvs-b-t">${b[0]}</div><div class="pvs-b-s">${b[1]}</div></div></div>`).join('');
-    $('pvsStage').innerHTML = s.img ? _device(s) : _phone(s.screen, s.tab);
-    $('pvsStage').classList.toggle('pvd-on', !!s.img);
+    $('pvSlidesOv').classList.toggle('pvs-bwd', _dir < 0);
+    const _st = $('pvsStage'), _k = _kind(), _old = _st.querySelector('.pvd');
+    if (s.img && _old && _old.dataset.k === _k) {
+      _swapShot(_old, _k, s);                       // mismo aparato: solo cambia la pantalla
+    } else {
+      _swapGen++;
+      _st.innerHTML = s.img ? _device(s) : _phone(s.screen, s.tab);
+      _st.classList.toggle('pvd-on', !!s.img);
+      if (s.img) {
+        const sh = _st.querySelector('.pvd-shot');
+        _shotReady(_k, s).then(() => _showShot(sh, true));
+        _preload(_k);
+      }
+    }
     _fitDevice();
     _fitDesk();   // antes de medir el recorrido del scroll
     _wasDesk = _desk();
@@ -53904,10 +53983,7 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
     // Red de seguridad: si algún efecto dejó algo esperando con .pvm-pre, a los 1,2 s se ve igual.
     setTimeout(() => { try { $('pvsStage').querySelectorAll('.pvm-pre').forEach(el => el.classList.remove('pvm-pre')); } catch(e){} }, 1200);
     $('pvsBack').disabled = (_i === 0);
-    if (_first) {
-      $('pvSlidesOv').classList.toggle('pvs-bwd', _dir < 0);
-      $('pvsNext').textContent = (_i === SLIDES.length - 1) ? 'Empezar' : 'Siguiente';
-    }
+    $('pvsNext').textContent = (_i === SLIDES.length - 1) ? 'Empezar' : 'Siguiente';
   }
 
   function _close(){
