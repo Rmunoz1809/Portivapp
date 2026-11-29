@@ -5,7 +5,7 @@
 // App Store). Si el código es válido:
 //   1) creators_redeem_in_app(uid, code, false) valida (creador activo, un código por cuenta,
 //      no es ya Pro, nunca pagó);
-//   2) RevenueCat le da 7 días de «Portiv Pro» promocional (llega a la app por el SDK y al
+//   2) RevenueCat le da 21 días de «Portiv Pro» promocional (los 14 de la prueba + 7 del código) (llega a la app por el SDK y al
 //      servidor por rc-webhook → subscriptions, store 'promotional');
 //   3) creators_redeem_in_app(uid, code, true) guarda la atribución al creador para su comisión.
 //
@@ -25,7 +25,7 @@ const SB_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const RC_KEY = Deno.env.get("RC_SECRET_API_KEY") ?? "";
 const admin = createClient(SB_URL, SERVICE, { auth: { persistSession: false } });
-const DAYS = 7;
+const DAYS = 21;   // 14 de la prueba + 7 del código (pedido del dueño, 29 nov 2026)
 const log = (...a: unknown[]) => console.log("[creators-redeem]", ...a);
 
 async function grantPromo(uid: string, endMs: number): Promise<{ ok: boolean; detail?: string }> {
@@ -64,7 +64,7 @@ Deno.serve(async (req) => {
   if (vErr) { log("validate error", uid, vErr.message); return jsonResponse(req, { ok: false, error: "server" }); }
   if (!v?.ok) return jsonResponse(req, { ok: false, error: v?.error ?? "invalid" });
 
-  // 2 · 7 días de Portiv Pro en RevenueCat.
+  // 2 · 21 días de Portiv Pro en RevenueCat.
   const endMs = Date.now() + DAYS * 86400000;
   const g = await grantPromo(uid, endMs);
   if (!g.ok) { log("grant failed", uid, v.code, g.detail); return jsonResponse(req, { ok: false, error: "grant_failed" }); }
@@ -72,7 +72,7 @@ Deno.serve(async (req) => {
   // 3 · Atribución al creador (para su comisión cuando el usuario pague).
   const { data: c, error: cErr } = await admin.rpc("creators_redeem_in_app", { p_uid: uid, p_code: code, p_commit: true });
   if (cErr || !c?.ok) {
-    // El usuario ya tiene sus 7 días; solo se pierde la atribución. Se registra para arreglarla a mano.
+    // El usuario ya tiene sus 21 días; solo se pierde la atribución. Se registra para arreglarla a mano.
     log("ATTRIBUTION FAILED after grant", uid, v.code, cErr?.message ?? c?.error);
   } else {
     log("redeemed", uid, v.code, "attribution", c.attribution_id);
