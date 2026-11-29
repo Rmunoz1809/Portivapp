@@ -1,6 +1,6 @@
 diff --git a/node_modules/@revenuecat/purchases-capacitor/.swiftpm/xcode/xcuserdata/rafael.xcuserdatad/xcschemes/xcschememanagement.plist b/node_modules/@revenuecat/purchases-capacitor/.swiftpm/xcode/xcuserdata/rafael.xcuserdatad/xcschemes/xcschememanagement.plist
 new file mode 100644
-index 0000000..66e5d85
+index 0000000..c541b5e
 --- /dev/null
 +++ b/node_modules/@revenuecat/purchases-capacitor/.swiftpm/xcode/xcuserdata/rafael.xcuserdatad/xcschemes/xcschememanagement.plist
 @@ -0,0 +1,14 @@
@@ -13,16 +13,24 @@ index 0000000..66e5d85
 +		<key>RevenuecatPurchasesCapacitor.xcscheme_^#shared#^_</key>
 +		<dict>
 +			<key>orderHint</key>
-+			<integer>4</integer>
++			<integer>6</integer>
 +		</dict>
 +	</dict>
 +</dict>
 +</plist>
 diff --git a/node_modules/@revenuecat/purchases-capacitor/ios/Sources/RevenuecatPurchasesCapacitor/PurchasesPlugin.swift b/node_modules/@revenuecat/purchases-capacitor/ios/Sources/RevenuecatPurchasesCapacitor/PurchasesPlugin.swift
-index 81bf81e..b970aab 100644
+index 81bf81e..162d23b 100644
 --- a/node_modules/@revenuecat/purchases-capacitor/ios/Sources/RevenuecatPurchasesCapacitor/PurchasesPlugin.swift
 +++ b/node_modules/@revenuecat/purchases-capacitor/ios/Sources/RevenuecatPurchasesCapacitor/PurchasesPlugin.swift
-@@ -170,7 +170,7 @@ public class PurchasesPlugin: CAPPlugin, PurchasesDelegate, CAPBridgedPlugin {
+@@ -4,6 +4,7 @@ import Foundation
+ import Capacitor
+ import PurchasesHybridCommon
+ import RevenueCat
++import StoreKit
+ 
+ /**
+  * Please read the Capacitor iOS Plugin Development Guide
+@@ -170,7 +171,7 @@ public class PurchasesPlugin: CAPPlugin, PurchasesDelegate, CAPBridgedPlugin {
      @objc func getCachedVirtualCurrencies(_ call: CAPPluginCall) {
          guard self.rejectIfPurchasesNotConfigured(call) else { return }
          call.resolve([
@@ -31,16 +39,37 @@ index 81bf81e..b970aab 100644
          ])
      }
  
-@@ -566,9 +566,12 @@ public class PurchasesPlugin: CAPPlugin, PurchasesDelegate, CAPBridgedPlugin {
+@@ -566,10 +567,31 @@ public class PurchasesPlugin: CAPPlugin, PurchasesDelegate, CAPBridgedPlugin {
  
      @objc func presentCodeRedemptionSheet(_ call: CAPPluginCall) {
          guard self.rejectIfPurchasesNotConfigured(call) else { return }
+-        if #available(iOS 14.0, *) {
 +        // Portiv: la hoja de canje de códigos no existe en Mac Catalyst.
-+        #if !targetEnvironment(macCatalyst)
-         if #available(iOS 14.0, *) {
++        #if targetEnvironment(macCatalyst)
++        call.resolve()
++        #else
++        // Portiv (29 nov 2026): StoreKit 2. La hoja de StoreKit 1 (SKPaymentQueue) no aparecía en
++        // iPad y no daba error. Esta se presenta sobre la escena de la app, se espera a que el
++        // usuario la cierre y, si falla, se rechaza para que la web lo diga.
++        if #available(iOS 16.0, *) {
++            Task { @MainActor in
++                guard let scene = self.bridge?.viewController?.view.window?.windowScene else {
++                    call.reject("no_window_scene")
++                    return
++                }
++                do {
++                    try await AppStore.presentOfferCodeRedeemSheet(in: scene)
++                    call.resolve()
++                } catch {
++                    call.reject("redeem_sheet_failed", nil, error)
++                }
++            }
++        } else {
              CommonFunctionality.presentCodeRedemptionSheet()
++            call.resolve()
          }
+-        call.resolve()
 +        #endif
-         call.resolve()
      }
  
+     @objc func setProxyURL(_ call: CAPPluginCall) {
