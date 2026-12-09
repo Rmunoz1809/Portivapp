@@ -100,7 +100,10 @@ final class PVKeyboardBridge: NSObject, WKScriptMessageHandler {
         // ts: hora del aviso (ms de reloj). El JS resta lo que tardó en llegarle y arranca la
         // curva ya adelantada, para no ir detrás del teclado.
         let ts = Int64(Date().timeIntervalSince1970 * 1000)
-        let js = "window.dispatchEvent(new CustomEvent('pvnativekb',{detail:{h:\(Int(overlap.rounded())),d:\(duration),c:\(curveJS),ts:\(ts)}}))"
+        // w: ancho de la vista en puntos. En iPad la página se dibuja a 1024 px escalados al ancho
+        // real, así que el JS pasa el alto (puntos) a sus píxeles con innerWidth / w.
+        let w = Int(webView.bounds.width.rounded())
+        let js = "window.dispatchEvent(new CustomEvent('pvnativekb',{detail:{h:\(Int(overlap.rounded())),w:\(w),d:\(duration),c:\(curveJS),ts:\(ts)}}))"
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
