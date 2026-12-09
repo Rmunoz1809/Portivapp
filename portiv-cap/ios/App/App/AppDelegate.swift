@@ -14,6 +14,8 @@ import FacebookCore
 class PortivViewController: CAPBridgeViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
+        // Chat de Portiv IA: el teclado se mueve como en ChatGPT (ver PVKeyboardBridge).
+        PVKeyboardBridge.shared.attach(to: self)
         guard let scrollView = webView?.scrollView else { return }
         scrollView.minimumZoomScale = 1.0
         scrollView.maximumZoomScale = 1.0
@@ -43,6 +45,120 @@ class PortivViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(MetaEventsPlugin())
         bridge?.registerPluginInstance(WebSheetPlugin())
         bridge?.registerPluginInstance(AppReviewPlugin())
+    }
+}
+
+/// Teclado del chat de Portiv IA (8 dic 2026, «que se mueva como ChatGPT»).
+///
+/// WKWebView sólo se entera del teclado cuando ya terminó de subir (visualViewport cambia entre
+/// ~100 y ~850 ms después del toque), así que el compositor del chat no podía subir A LA VEZ que
+/// el teclado, como en una app nativa. Aquí se escucha el aviso nativo, que llega justo cuando
+/// el teclado EMPIEZA a moverse, y se le pasa a la página (evento `pvnativekb`): el alto que tapa
+/// el teclado, la duración y la curva exacta que UIKit usa para esa animación (leída una vez de
+/// una vista de prueba animada con la misma curva). El JS mueve el compositor con eso.
+///
+/// La página también le habla (`webkit.messageHandlers.pvKb`): mientras el chat está abierto se
+/// quita la barra «‹ › ✓» que WKWebView pone encima del teclado (en el chat no hay otros campos a
+/// los que saltar y ChatGPT no la tiene; el resto de la app la conserva) y pide los toques
+/// hápticos del envío y de la respuesta.
+final class PVKeyboardBridge: NSObject, WKScriptMessageHandler {
+    static let shared = PVKeyboardBridge()
+    static var hideAccessory = false
+    private static var swizzled = false
+    private weak var controller: CAPBridgeViewController?
+    private var curveJSON: String?
+    private lazy var tap = UIImpactFeedbackGenerator(style: .light)
+    private lazy var tick = UIImpactFeedbackGenerator(style: .soft)
+
+    func attach(to vc: CAPBridgeViewController) {
+        controller = vc
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(keyboardWillChange(_:)),
+                       name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        nc.addObserver(self, selector: #selector(keyboardWillChange(_:)),
+                       name: UIResponder.keyboardWillHideNotification, object: nil)
+        vc.webView?.configuration.userContentController.add(self, name: "pvKb")
+        Self.installAccessorySwizzle()
+    }
+
+    @objc private func keyboardWillChange(_ note: Notification) {
+        guard let webView = controller?.webView, let info = note.userInfo else { return }
+        let duration = (info[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0.25
+        let curve = (info[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.intValue ?? 7
+        var overlap: CGFloat = 0
+        if note.name != UIResponder.keyboardWillHideNotification,
+           let end = (info[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue,
+           let screen = webView.window?.windowScene?.screen {
+            let r = webView.convert(end, from: screen.coordinateSpace)
+            let b = webView.bounds
+            // Sólo un teclado pegado abajo empuja el chat; el flotante del iPad no.
+            if r.width > 0, r.minX < b.maxX, r.maxX > b.minX, r.maxY >= b.maxY - 1 {
+                overlap = max(0, b.maxY - r.minY)
+            }
+        }
+        let curveJS = curveJSON ?? measureCurve(duration: duration, curve: curve)
+        // ts: hora del aviso (ms de reloj). El JS resta lo que tardó en llegarle y arranca la
+        // curva ya adelantada, para no ir detrás del teclado.
+        let ts = Int64(Date().timeIntervalSince1970 * 1000)
+        let js = "window.dispatchEvent(new CustomEvent('pvnativekb',{detail:{h:\(Int(overlap.rounded())),d:\(duration),c:\(curveJS),ts:\(ts)}}))"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    /// La curva del teclado (UIViewAnimationCurve 7) es privada: se anima una vista invisible con
+    /// ella y se lee la animación que UIKit le puso (muelle o Bézier) para repetirla en el JS.
+    private func measureCurve(duration: Double, curve: Int) -> String {
+        guard duration > 0, let host = controller?.view else { return "null" }
+        let probe = UIView(frame: CGRect(x: -20, y: -20, width: 1, height: 1))
+        probe.isUserInteractionEnabled = false
+        host.addSubview(probe)
+        UIView.animate(withDuration: duration, delay: 0,
+                       options: UIView.AnimationOptions(rawValue: UInt(curve) << 16),
+                       animations: { probe.center = CGPoint(x: -20, y: 320) })
+        var json = "null"
+        if let anim = probe.layer.animation(forKey: "position") {
+            if let s = anim as? CASpringAnimation {
+                json = String(format: "{\"t\":\"spring\",\"m\":%.4f,\"k\":%.4f,\"c\":%.4f,\"v\":%.4f,\"d\":%.4f}",
+                              s.mass, s.stiffness, s.damping, s.initialVelocity, s.duration)
+            } else if let b = anim as? CABasicAnimation {
+                var p1: [Float] = [0, 0], p2: [Float] = [0, 0]
+                let tf = b.timingFunction ?? CAMediaTimingFunction(name: .default)
+                tf.getControlPoint(at: 1, values: &p1)
+                tf.getControlPoint(at: 2, values: &p2)
+                json = String(format: "{\"t\":\"bezier\",\"p\":[%.4f,%.4f,%.4f,%.4f],\"d\":%.4f}",
+                              p1[0], p1[1], p2[0], p2[1], b.duration)
+            }
+        }
+        probe.layer.removeAllAnimations()
+        probe.removeFromSuperview()
+        if json != "null" { curveJSON = json }
+        return json
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any] else { return }
+        if let show = body["accessory"] as? Bool { Self.hideAccessory = !show }
+        if let kind = body["haptic"] as? String {
+            if kind == "tick" { tick.impactOccurred(intensity: 0.45) } else { tap.impactOccurred() }
+        }
+    }
+
+    /// WKContentView.inputAccessoryView devuelve la barra de formulario; con `hideAccessory`
+    /// devuelve nil. Si la clase no tuviera su propia implementación se le añade una (así nunca se
+    /// toca la de UIResponder, que comparten todas las vistas).
+    private static func installAccessorySwizzle() {
+        guard !swizzled, let cls = NSClassFromString("WKContentView") else { return }
+        swizzled = true
+        let sel = #selector(getter: UIResponder.inputAccessoryView)
+        guard let method = class_getInstanceMethod(cls, sel) else { return }
+        typealias Getter = @convention(c) (AnyObject, Selector) -> UIView?
+        let original = unsafeBitCast(method_getImplementation(method), to: Getter.self)
+        let block: @convention(block) (AnyObject) -> UIView? = { obj in
+            PVKeyboardBridge.hideAccessory ? nil : original(obj, sel)
+        }
+        let imp = imp_implementationWithBlock(block)
+        if !class_addMethod(cls, sel, imp, method_getTypeEncoding(method)) {
+            method_setImplementation(method, imp)
+        }
     }
 }
 

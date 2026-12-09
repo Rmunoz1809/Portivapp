@@ -9,7 +9,7 @@
 <!-- Sello de la versión web. SUBIRLO en cada deploy (AAAAMMDD-HHMM): al entrar, la web compara
      el suyo con el publicado (2 KB por Range, sin caché) y, si hay uno más nuevo, se recarga una
      vez. GitHub Pages sirve con max-age=600 y antes se veía la versión vieja hasta 10 min. -->
-<meta name="pv-build" content="20261208-2154">
+<meta name="pv-build" content="20261208-2156">
 <script>
 (function(){
   var h = location.hostname;
@@ -56494,21 +56494,26 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
     }catch(_){}
     return null;
   }
-  // Sin aviso nativo (navegador): la del teclado de iOS medida en la app.
-  var DEFAULT = makeCurve({ t: 'spring', m: 3, k: 1000, c: 500, v: 0, d: 0.5 }, 0.5);
+  // Sin aviso nativo (navegador): la del teclado de iOS 26 medida en la app (muelle crítico de
+  // 0,38 s: masa 1, rigidez 555, amortiguación 47,1).
+  var DEFAULT = makeCurve({ t: 'spring', m: 1, k: 555.0265, c: 47.118, v: 0, d: 0.3833 }, 0.3833);
 
   // ── El movimiento: --pv-kb-pad de un valor a otro, con el hilo anclado abajo ──
   function thread(){ return document.getElementById('aiChatMessages'); }
   function writePad(v){
     var th = thread(), keep = null;
     if(th && th.clientHeight) keep = th.scrollHeight - th.scrollTop - th.clientHeight;
-    root.style.setProperty('--pv-kb-pad', v + 'px');
+    // En el propio .ai-chat-page y no en la raíz: una variable en <html> recalcula los estilos de
+    // TODA la app en cada fotograma y el simulador pintaba a medio ritmo.
+    var page = q('.ai-chat-page'); if(page) page.style.setProperty('--pv-kb-pad', v + 'px');
     padNow = v;
     try { if(window._pviaLayout) window._pviaLayout(); } catch(_){}
     if(keep !== null && th.clientHeight) th.scrollTop = Math.max(0, th.scrollHeight - th.clientHeight - keep);
   }
   function finish(){ var d = onDone; onDone = null; if(d) d(); }
-  function animatePad(to, cv, done){
+  // startAt (performance.now): cuándo empezó a moverse el teclado de verdad. Sin él, el primer
+  // fotograma cuenta como arranque.
+  function animatePad(to, cv, done, startAt){
     to = Math.max(0, Math.round(to));
     onDone = done || null;
     if(raf){ cancelAnimationFrame(raf); raf = 0; }
@@ -56516,9 +56521,9 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
     padTarget = to;
     cv = cv || curve || DEFAULT;
     if(reduced() || !cv || Math.abs(to - padNow) < 1){ writePad(to); finish(); return; }
-    var from = padNow, t0 = 0;
+    var from = padNow, t0 = startAt || 0;
     function step(now){
-      if(!t0) t0 = now - 8;   // el aviso llega con el teclado ya arrancando
+      if(!t0) t0 = now - 8;
       var p = Math.min(1, (now - t0) / cv.dur);
       writePad(from + (to - from) * cv.fn(p));
       if(p < 1) raf = requestAnimationFrame(step); else { raf = 0; finish(); }
@@ -56534,6 +56539,10 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
     g.removeAttribute('id');
     Array.prototype.forEach.call(g.querySelectorAll('[id]'), function(n){ n.removeAttribute('id'); });
     g.classList.add('pvia-ghost'); g.setAttribute('aria-hidden', 'true');
+    // En línea y con !important: las reglas que esconden el original (capa, estado) no la tocan.
+    g.style.setProperty('display', getComputedStyle(el).display, 'important');
+    g.style.setProperty('position', 'absolute', 'important');
+    g.style.setProperty('margin', '0', 'important');
     g.style.left = (r.left - mr.left) + 'px'; g.style.top = (r.top - mr.top + main.scrollTop) + 'px';
     g.style.width = r.width + 'px'; g.style.height = r.height + 'px';
     main.appendChild(g);
@@ -56567,7 +56576,7 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
     var h0 = painted(hello) ? hello.getBoundingClientRect().top : null;
     var ghosts = [document.getElementById('aiChatSuggestions'), document.getElementById('pviaFoot')].map(ghost);
     locked = true; openedAt = Date.now(); sawKb = false;
-    root.style.setProperty('--pv-kb-pad', pb + 'px'); padNow = pb; padTarget = pb;
+    if(page) page.style.setProperty('--pv-kb-pad', pb + 'px'); padNow = pb; padTarget = pb;
     body.classList.add('pv-kb-open');
     // El compositor no se mueve al cambiar de capa (sin pie ni preguntas quedaría más abajo):
     // la reserva de partida es la que lo deja donde estaba.
@@ -56623,15 +56632,20 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
     if(cv) curve = cv;
     cv = cv || curve || DEFAULT;
     var h = Math.max(0, Math.round(+d.h || 0));
+    // El aviso tarda en cruzar de Swift a la página y lo pintado aquí tarda otro fotograma en
+    // verse: la curva arranca adelantada esos milisegundos para ir A LA PAR del teclado.
+    var now = performance.now(), lag = 0;
+    try { if(d.ts && performance.timeOrigin) lag = Math.max(0, Math.min(160, performance.timeOrigin + now - d.ts)); } catch(_){}
+    var startAt = now - lag - 24;
     clearTimeout(closeTimer);
     if(h > 40){   // teclado (o la barra de atajos del iPad con teclado físico)
       if(!locked){
         if(chatOpen() && isChatField(document.activeElement)) lock(); else return;
       }
       lastKb = h; sawKb = true;
-      animatePad(h, cv);
+      animatePad(h, cv, null, startAt);
     } else if(locked){
-      animatePad(restPad, cv, unlock);
+      animatePad(restPad, cv, unlock, startAt);
     }
   });
 
@@ -64169,6 +64183,143 @@ html body #tab-aianalyst #aiChatLockWrap .pvia-send,
 html body #tab-aianalyst #aiChatLockWrap .pvia-chip { -webkit-tap-highlight-color: transparent; transition: transform .18s var(--pvia-ease), background-color .22s var(--pvia-ease), border-color .22s var(--pvia-ease), opacity .22s var(--pvia-ease); }
 html body #tab-aianalyst #aiChatLockWrap .pvia-send:active:not(:disabled) { transform: scale(.92); }
 html body #tab-aianalyst #aiChatLockWrap .pvia-chip:active { transform: scale(.98); }
+</style>
+<style id="pvChatGptCss">
+/* ═══ Portiv IA «como ChatGPT» (8-dic-2026, pedido de Rafael) ══════════════════════════════
+   El movimiento y el comportamiento del chat de ChatGPT con el diseño de Portiv (navy, letra y
+   fondo de la app). JS: «Chat IA — movimiento como ChatGPT» y «teclado v3» (al final del body).
+     · Sin hora, sin avatar y sin tarjeta: tu mensaje es una burbuja navy redonda que sube hasta
+       arriba; la respuesta es texto sobre el fondo que aparece palabra por palabra (.pvia-w).
+     · Pensando: un punto navy que late y, si tarda, «Pensando…» con un brillo que lo recorre.
+     · Compositor en pastilla. Enviar = círculo con flecha, apagado sin texto; mientras responde
+       es «Detener» (cuadrado).
+     · Flecha para bajar (pegada al fondo del hilo) y «Copiar» bajo cada respuesta.
+     · La barra de pestañas baja detrás del teclado en vez de desaparecer.
+   Mismos selectores que pvIaCss (y detrás de él): gana por orden sin tocarlo. */
+html body #tab-aianalyst #aiChatLockWrap > .pvia-page { --pvia-send-off: #c9d2df; --pvia-shine: #0b1c30; }
+html body.dark-theme #tab-aianalyst #aiChatLockWrap > .pvia-page { --pvia-send-off: rgba(255,255,255,.16); --pvia-shine: #fff; }
+html body #tab-aianalyst #aiChatLockWrap .pvia-main { position: relative; }
+html body #tab-aianalyst #aiChatLockWrap .pvia-main > .pvia-thread { position: relative; overflow-anchor: none; }
+/* Copias que se desvanecen al cambiar de capa (bienvenida, preguntas, pie): ver _pviaGhost. */
+html body #tab-aianalyst #aiChatLockWrap .pvia-ghost { z-index: 2; pointer-events: none; }
+html body #tab-aianalyst #aiChatLockWrap .pvia-ghost, html body #tab-aianalyst #aiChatLockWrap .pvia-ghost * { animation: none !important; }
+
+/* ── Mensajes ── */
+html body #tab-aianalyst #aiChatLockWrap .pvia-msg + .pvia-msg { margin-top: 26px; }
+html body #tab-aianalyst #aiChatLockWrap .pvia-me { animation: pviaSend .42s var(--pvia-ease) both; transform-origin: 100% 100%; }
+@keyframes pviaSend { from { opacity: 0; transform: translateY(14px) scale(.96); } to { opacity: 1; transform: none; } }
+html body #tab-aianalyst #aiChatLockWrap .pvia-ub { padding: 10px 16px; border-radius: 22px; font-size: 16px; font-weight: 500; line-height: 1.45; }
+html body #tab-aianalyst #aiChatLockWrap .pvia-ai { display: block; }
+html body #tab-aianalyst #aiChatLockWrap .pvia-ai .pvia-card {
+  padding: 0; background: none; border: 0; border-radius: 0; box-shadow: none; animation: none;
+  font-size: 16px; line-height: 1.62; color: var(--pvia-ink);
+}
+html body #tab-aianalyst #aiChatLockWrap .pvia-ai .pvia-card p + p { margin-top: 14px; }
+html body #tab-aianalyst #aiChatLockWrap .pvia-ai .pvia-srcs { margin-top: 14px; padding-top: 0; border-top: 0; }
+/* Palabra por palabra: cada una entra con un fundido; la viñeta, con su primera palabra. */
+html body #tab-aianalyst #aiChatLockWrap .pvia-w { opacity: 0; transition: opacity .45s cubic-bezier(.25,.1,.25,1); }
+html body #tab-aianalyst #aiChatLockWrap .pvia-w.on { opacity: 1; }
+html body #tab-aianalyst #aiChatLockWrap .pvia-streaming .pvia-card li::before { opacity: 0; transition: opacity .3s ease; }
+html body #tab-aianalyst #aiChatLockWrap .pvia-streaming .pvia-card li.pvia-li-on::before { opacity: 1; }
+/* Fuentes, botones del aviso y acciones: al terminar de escribirse. */
+html body #tab-aianalyst #aiChatLockWrap .pvia-card .pvia-srcs,
+html body #tab-aianalyst #aiChatLockWrap .pvia-card > button,
+html body #tab-aianalyst #aiChatLockWrap .pvia-acts { transition: opacity .35s var(--pvia-ease), transform .35s var(--pvia-ease); }
+html body #tab-aianalyst #aiChatLockWrap .pvia-streaming .pvia-srcs,
+html body #tab-aianalyst #aiChatLockWrap .pvia-streaming .pvia-card > button,
+html body #tab-aianalyst #aiChatLockWrap .pvia-streaming .pvia-acts { opacity: 0; transform: translateY(4px); pointer-events: none; }
+
+/* ── Copiar ── */
+html body #tab-aianalyst #aiChatLockWrap .pvia-acts { display: flex; gap: 2px; margin: 6px 0 0 -8px; }
+html body #tab-aianalyst #aiChatLockWrap .pvia-act {
+  -webkit-appearance: none; appearance: none; position: relative; display: grid; place-items: center;
+  width: 34px; height: 34px; margin: 0; padding: 0; border: 0; border-radius: 10px; background: transparent;
+  color: var(--pvia-muted); cursor: pointer; -webkit-tap-highlight-color: transparent;
+  transition: background-color .2s var(--pvia-ease), color .2s var(--pvia-ease), transform .16s var(--pvia-ease);
+}
+html body #tab-aianalyst #aiChatLockWrap .pvia-act:active { transform: scale(.9); background: var(--pvia-line); }
+@media (hover: hover) { html body #tab-aianalyst #aiChatLockWrap .pvia-act:hover { background: var(--pvia-line); color: var(--pvia-ink); } }
+html body #tab-aianalyst #aiChatLockWrap .pvia-act svg { position: absolute; width: 18px; height: 18px; transition: opacity .2s var(--pvia-ease), transform .32s var(--pvia-ease); }
+html body #tab-aianalyst #aiChatLockWrap .pvia-act .ok { opacity: 0; transform: scale(.4); color: var(--pvia-green); }
+html body #tab-aianalyst #aiChatLockWrap .pvia-act.done .cp { opacity: 0; transform: scale(.4); }
+html body #tab-aianalyst #aiChatLockWrap .pvia-act.done .ok { opacity: 1; transform: none; }
+
+/* ── Pensando ── */
+html body #tab-aianalyst #aiChatLockWrap #aiChatTyping.show {
+  display: flex; align-items: center; gap: 10px; min-height: 24px;
+  transform-origin: 7px 50%; animation: pviaDotIn .32s var(--pvia-ease) both;
+}
+html body #tab-aianalyst #aiChatLockWrap .pvia-pulse {
+  flex: none; display: block; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--pvia-ink); animation: pviaPulse 1.4s ease-in-out infinite;
+}
+html body #tab-aianalyst #aiChatLockWrap .pvia-think {
+  font-size: 15px; font-weight: 600; line-height: 1.2; white-space: nowrap; color: var(--pvia-muted);
+  background: linear-gradient(100deg, var(--pvia-muted) 0 38%, var(--pvia-shine) 50%, var(--pvia-muted) 62% 100%);
+  background-size: 300% 100%; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+  opacity: 0; transform: translateX(-4px);
+  transition: opacity .35s var(--pvia-ease), transform .35s var(--pvia-ease);
+  animation: pviaShine 1.9s linear infinite;
+}
+html body #tab-aianalyst #aiChatLockWrap .pvia-think:not(:empty)::after { content: "…"; }
+html body #tab-aianalyst #aiChatLockWrap .pvia-think.on { opacity: 1; transform: none; }
+@keyframes pviaPulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(.7); } }
+@keyframes pviaDotIn { from { opacity: 0; transform: scale(.4); } to { opacity: 1; transform: none; } }
+@keyframes pviaShine { from { background-position: 100% 0; } to { background-position: 0 0; } }
+
+/* ── Compositor: pastilla; enviar en círculo (apagado sin texto) y «Detener» mientras responde ── */
+html body #tab-aianalyst #aiChatLockWrap .pvia-bar { align-items: flex-end; padding: 6px 6px 6px 18px; border-radius: 28px; }
+html body #tab-aianalyst #aiChatLockWrap #aiChatInput { overflow-y: hidden; }
+html body #tab-aianalyst #aiChatLockWrap .pvia-send {
+  position: relative; width: 38px; height: 38px; margin: 2px; border-radius: 50%;
+  transition: background-color .25s var(--pvia-ease), transform .2s var(--pvia-ease);
+}
+html body #tab-aianalyst #aiChatLockWrap .pvia-send svg {
+  position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px;
+  transition: opacity .2s var(--pvia-ease), transform .32s var(--pvia-ease);
+}
+html body #tab-aianalyst #aiChatLockWrap .pvia-send .pvia-ic-stop { width: 22px; height: 22px; margin: -11px 0 0 -11px; opacity: 0; transform: scale(.4); }
+html body #tab-aianalyst #aiChatLockWrap .pvia-bar.busy .pvia-send .pvia-ic-up { opacity: 0; transform: scale(.4); }
+html body #tab-aianalyst #aiChatLockWrap .pvia-bar.busy .pvia-send .pvia-ic-stop { opacity: 1; transform: none; }
+html body #tab-aianalyst #aiChatLockWrap .pvia-bar:not(.has-text):not(.busy) .pvia-send { background: var(--pvia-send-off); cursor: default; }
+html body #tab-aianalyst #aiChatLockWrap .pvia-bar:not(.has-text):not(.busy) .pvia-send .pvia-ic-up { transform: scale(.88); }
+@media (min-width: 900px) {
+  html:not(.pv-ipad) body #tab-aianalyst #aiChatLockWrap .pvia-bar { padding: 8px 8px 8px 22px; border-radius: 31px; }
+  html:not(.pv-ipad) body #tab-aianalyst #aiChatLockWrap .pvia-send { width: 40px; height: 40px; margin: 3px; border-radius: 50%; }
+  html:not(.pv-ipad) body #tab-aianalyst #aiChatLockWrap .pvia-ai .pvia-card { padding: 0; font-size: 16px; line-height: 1.68; }
+  html:not(.pv-ipad) body #tab-aianalyst #aiChatLockWrap .pvia-ub { padding: 11px 18px; font-size: 16px; }
+}
+
+/* ── Hueco del último turno y flecha para bajar ── */
+html body #tab-aianalyst #aiChatLockWrap .pvia-spacer { display: block; height: 0; pointer-events: none; }
+html body #tab-aianalyst #aiChatLockWrap .pvia-dock { position: sticky; bottom: 0; height: 0; z-index: 3; }
+html body #tab-aianalyst #aiChatLockWrap .pvia-down {
+  -webkit-appearance: none; appearance: none; position: absolute; left: 50%; bottom: 14px;
+  display: grid; place-items: center; width: 38px; height: 38px; margin: 0 0 0 -19px; padding: 0;
+  border: 1px solid var(--pvia-line); border-radius: 50%; background: var(--pvia-card); color: var(--pvia-ink);
+  box-shadow: 0 6px 18px rgba(11,28,48,.10); cursor: pointer; -webkit-tap-highlight-color: transparent;
+  opacity: 0; transform: translateY(8px) scale(.8); pointer-events: none;
+  transition: opacity .22s var(--pvia-ease), transform .32s var(--pvia-ease);
+}
+html body #tab-aianalyst #aiChatLockWrap .pvia-thread.pvia-away .pvia-down { opacity: 1; transform: none; pointer-events: auto; }
+html body #tab-aianalyst #aiChatLockWrap .pvia-thread.pvia-away .pvia-down:active { transform: scale(.9); }
+html body #tab-aianalyst #aiChatLockWrap .pvia-down svg { display: block; width: 18px; height: 18px; }
+
+/* ── Barra de pestañas: baja detrás del teclado (antes desaparecía de golpe) ── */
+@media (max-width: 899px) {
+  html body.chat-active #pvTabs#pvTabs { transition: translate .4s cubic-bezier(.22,1,.36,1); }
+  html body.chat-active.pv-kb-open #pvTabs#pvTabs { display: flex !important; translate: 0 calc(100% + 44px); pointer-events: none; }
+}
+html.pv-ipad body.chat-active #pvTabs#pvTabs { transition: translate .4s cubic-bezier(.22,1,.36,1); }
+html.pv-ipad body.chat-active.pv-kb-open #pvTabs#pvTabs { display: flex !important; translate: 0 calc(100% + 44px); pointer-events: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  html body #tab-aianalyst #aiChatLockWrap .pvia-pulse, html body #tab-aianalyst #aiChatLockWrap .pvia-think,
+  html body #tab-aianalyst #aiChatLockWrap .pvia-me, html body #tab-aianalyst #aiChatLockWrap #aiChatTyping.show { animation: none !important; }
+  html body #tab-aianalyst #aiChatLockWrap .pvia-w { opacity: 1; transition: none; }
+  html body #tab-aianalyst #aiChatLockWrap .pvia-down, html body #tab-aianalyst #aiChatLockWrap .pvia-send,
+  html body #tab-aianalyst #aiChatLockWrap .pvia-send svg, html body #tab-aianalyst #aiChatLockWrap .pvia-acts { transition: none; }
+}
 </style>
 <style id="pvSeguimientoCss">
 /* ═══ SEGUIMIENTO — rediseño aprobado de la pestaña (seguimiento.py) ═════════════════════════
