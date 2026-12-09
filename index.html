@@ -9,7 +9,7 @@
 <!-- Sello de la versión web. SUBIRLO en cada deploy (AAAAMMDD-HHMM): al entrar, la web compara
      el suyo con el publicado (2 KB por Range, sin caché) y, si hay uno más nuevo, se recarga una
      vez. GitHub Pages sirve con max-age=600 y antes se veía la versión vieja hasta 10 min. -->
-<meta name="pv-build" content="20261129-1311">
+<meta name="pv-build" content="20261208-2143">
 <script>
 (function(){
   var h = location.hostname;
@@ -4697,10 +4697,13 @@ body.dark-theme .pv-nt { background: rgba(255,255,255,.08); color: #e6ebf2; }
       <!-- Hilo: se desplaza por dentro. El indicador de escritura va DENTRO y al final;
            _aiChatAddMsg mete cada mensaje antes que él. -->
       <div class="pvia-thread" id="aiChatMessages" role="log" aria-live="polite">
+        <!-- Pensando (8-dic, como ChatGPT): un punto que late y, si tarda, el texto con brillo. -->
         <div class="pvia-msg pvia-ai" id="aiChatTyping" aria-hidden="true">
-          <span class="pvia-av"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l1.9 5.2 5.1 1.8-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.8z"/><path d="M18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg></span>
-          <div class="pvia-body"><div class="pvia-typing"><i></i><i></i><i></i></div></div>
+          <span class="pvia-pulse"></span><span class="pvia-think" id="aiChatThink"></span>
         </div>
+        <!-- Hueco del último turno (tu mensaje puede quedar arriba) y la flecha para bajar. -->
+        <div class="pvia-spacer" id="aiChatSpacer" aria-hidden="true"></div>
+        <div class="pvia-dock"><button type="button" class="pvia-down" id="aiChatDown" aria-label="Ir al final" onclick="_pviaToBottom()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m5.5 12.5 6.5 6.5 6.5-6.5"/></svg></button></div>
       </div>
 
       <!-- Bienvenida (sólo sin mensajes) -->
@@ -4714,10 +4717,12 @@ body.dark-theme .pv-nt { background: rgba(255,255,255,.08); color: #e6ebf2; }
            debajo); en iPad y celular el CSS las sube por encima con `order`. -->
       <div class="pvia-bar">
         <textarea id="aiChatInput" rows="1" placeholder="Escribe tu pregunta…"
-          oninput="this.style.height='auto';this.style.height=Math.min(this.scrollHeight,120)+'px'"
+          oninput="_pviaFit(this)"
           onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();aiChatSend();}"></textarea>
-        <button id="aiChatSendBtn" class="pvia-send" type="button" onmousedown="event.preventDefault()" onclick="aiChatSend()" aria-label="Enviar">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M3.4 20.4 21 12 3.4 3.6 3 10l12 2-12 2 .4 6.4Z" fill="currentColor"/></svg>
+        <!-- Enviar (flecha) / Detener (cuadrado) mientras responde: ver _pviaBusyUI. -->
+        <button id="aiChatSendBtn" class="pvia-send" type="button" onmousedown="event.preventDefault()" onclick="aiChatSendBtn()" aria-label="Enviar">
+          <svg class="pvia-ic-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5.5"/><path d="m5.75 11.5 6.25-6.25 6.25 6.25"/></svg>
+          <svg class="pvia-ic-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2.4" fill="currentColor"/></svg>
         </button>
       </div>
 
@@ -24245,10 +24250,10 @@ function _perfFill(_ctx, isPos) {
     const chart = context.chart || context;
     const area  = chart && chart.chartArea;
     const c     = chart && chart.ctx;
-    if (!area || !c) return isPos ? 'rgba(14,159,110,0.20)' : 'rgba(186,26,26,0.13)';
+    if (!area || !c) return isPos ? 'rgba(68,151,130,0.18)' : 'rgba(223,72,76,0.16)';
     const g = c.createLinearGradient(0, area.top, 0, area.bottom);
-    if (isPos) { g.addColorStop(0, 'rgba(14,159,110,0.36)'); g.addColorStop(0.55, 'rgba(14,159,110,0.14)'); g.addColorStop(1, 'rgba(14,159,110,0)'); }
-    else       { g.addColorStop(0, 'rgba(186,26,26,0.24)'); g.addColorStop(0.55, 'rgba(186,26,26,0.09)'); g.addColorStop(1, 'rgba(186,26,26,0)'); }
+    if (isPos) { g.addColorStop(0, 'rgba(68,151,130,0.34)'); g.addColorStop(0.5, 'rgba(68,151,130,0.17)'); g.addColorStop(1, 'rgba(68,151,130,0.02)'); }
+    else       { g.addColorStop(0, 'rgba(223,72,76,0.30)'); g.addColorStop(0.5, 'rgba(223,72,76,0.15)'); g.addColorStop(1, 'rgba(223,72,76,0.02)'); }
     return g;
   };
 }
@@ -24263,11 +24268,8 @@ function _perfStroke(isPos) {
     const chart = context && (context.chart || context);
     const area  = chart && chart.chartArea;
     const c     = chart && chart.ctx;
-    if (!area || !c) return isPos ? '#0A805A' : '#B22725';   // color plano de respaldo
-    const g = c.createLinearGradient(0, area.top, 0, area.bottom);
-    if (isPos) { g.addColorStop(0, '#0E9F6E'); g.addColorStop(1, '#05613F'); }
-    else       { g.addColorStop(0, '#D63A36'); g.addColorStop(1, '#8E1414'); }
-    return g;
+    // 8-dic (Rafael): trazo de un solo color, verde salvia / rojo coral, igual en todas las gráficas.
+    return isPos ? '#449782' : '#DF484C';
   };
 }
 
@@ -24282,8 +24284,8 @@ function _pvLineWidth(n){ return (n > 260) ? 1.8 : 2; }
 // pasa por aquí, que resuelve la función a un CanvasGradient utilizable.
 function _perfColorOf(chart) {
   let col = chart && chart.data && chart.data.datasets[0] && chart.data.datasets[0].borderColor;
-  if (typeof col === 'function') { try { col = col({ chart }); } catch (e) { col = '#0A805A'; } }
-  return col || '#0A805A';
+  if (typeof col === 'function') { try { col = col({ chart }); } catch (e) { col = '#449782'; } }
+  return col || '#449782';
 }
 
 // Punto del último dato: anillo blanco + relleno del color de la línea. Marca
@@ -24703,8 +24705,8 @@ function initPerfChart() {
         // Tramos de pre-market / after-hours de la 1D en gris (deducidos de las etiquetas «HH:MM»).
         segment: { borderColor: _pvExtSegColor, backgroundColor: _pvExtSegFill },
         fill: 'origin',
-        tension: 0.3,                      // trazo curvo Portiv, idéntico en todos los períodos
-        cubicInterpolationMode: 'monotone',// interpolación que PRESERVA LA FORMA: pasa exacto por cada
+        tension: 0,                        // 8-dic: línea recta entre cierres, idéntica en todos los períodos
+        cubicInterpolationMode: 'default', // 8-dic: con tension 0 = rectas exactas entre cierres (antes 'monotone' curvaba)
                                            // cierre y nunca sobrepasa a sus vecinos → redondea sin inventar picos
         pointRadius: 0,
         pointHoverRadius: 0,
@@ -25376,7 +25378,7 @@ function _pvResearchMorph(chart, fin, ms) {
     const dur = ms || (_pvWideUI() ? 340 : _PV_MORPH_MS);
     const GRAY = [163, 171, 185];
     const grayDs = () => ({ data: [], borderColor: '#A3ABB9', borderWidth: 1.6, backgroundColor: 'transparent', fill: false,
-      tension: 0.3, cubicInterpolationMode: 'monotone', spanGaps: false, pointRadius: 0, pointHoverRadius: 0 });
+      tension: 0, cubicInterpolationMode:'default', spanGaps: false, pointRadius: 0, pointHoverRadius: 0 });
     if (ext && !chart.data.datasets[1]) chart.data.datasets.push(grayDs());
     const s1 = chart.data.datasets[1] || null;
     if (chart._pvMorphRAF != null) { try { cancelAnimationFrame(chart._pvMorphRAF); } catch(e){} chart._pvMorphRAF = null; }
@@ -25585,8 +25587,8 @@ function setPeriodData(period, ds, updMode) {
   // mínimos que no ocurrieron. El grosor cede un pelo en series muy densas (1Y+) para que
   // la curva no se empaste consigo misma.
   const _n = ds.values.length;
-  perfChart.data.datasets[0].tension = 0.3;
-  perfChart.data.datasets[0].cubicInterpolationMode = 'monotone';
+  perfChart.data.datasets[0].tension = 0;
+  perfChart.data.datasets[0].cubicInterpolationMode = 'default';
   perfChart.data.datasets[0].borderWidth = _pvLineWidth(_n);
   // Para 1D: hover enganche cada punto horario (modo index).
   // Para otros períodos: modo dayIndex (salta etiquetas HH:MM intradía sintéticas).
@@ -36460,13 +36462,13 @@ function _drawResearchChart(chartData, isPos) {
 
   const _dsets = [{
       data:_vals, borderColor:col, borderWidth:_pvLineWidth(pts.length),
-      backgroundColor:_perfFill(ctx, isPos), fill:'origin', tension:0.3,
-      cubicInterpolationMode:'monotone',
+      backgroundColor:_perfFill(ctx, isPos), fill:'origin', tension:0,
+      cubicInterpolationMode:'default',
       pointRadius:0, pointHoverRadius:0,
     }];
   if (_hasExt) _dsets.push({
       data:_extVals, borderColor:'#A3ABB9', borderWidth:1.6, backgroundColor:'transparent', fill:false,
-      tension:0.3, cubicInterpolationMode:'monotone', spanGaps:false, pointRadius:0, pointHoverRadius:0,
+      tension:0, cubicInterpolationMode:'default', spanGaps:false, pointRadius:0, pointHoverRadius:0,
     });
   researchChartInst = new Chart(ctx, {
     type:'line',
@@ -37848,10 +37850,14 @@ function _wlSparkline(t, q) {
   for (let i = 0; i < ec.length; i++) d += (i ? 'L' : 'M') + X(ex[i]).toFixed(2) + ' ' + Y(ec[i]).toFixed(2);
   const yb = pc > 0 ? Y(pc).toFixed(2) : null;
   const lx = X(ex[ex.length - 1]), ly = Y(ec[ec.length - 1]);
+  const _gid = String(t).replace(/[^A-Za-z0-9]/g, '_');
   return `<span class="pwl-spk ${cls}" data-st="ok" aria-hidden="true">`
     + `<svg viewBox="0 0 100 32" preserveAspectRatio="none" focusable="false">`
     + (yb !== null ? `<line class="pwl-pcl" x1="0" y1="${yb}" x2="100" y2="${yb}" vector-effect="non-scaling-stroke"/>` : '')
-    + `<path d="${d}" vector-effect="non-scaling-stroke"/></svg>`
+    + `<path d="${d}" vector-effect="non-scaling-stroke"/>`
+    // 8-dic: relleno con degradado bajo la línea, como las gráficas grandes (34 % → 2 %).
+    + `<defs><linearGradient id="pwlG_${_gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity=".34"/><stop offset=".5" stop-color="currentColor" stop-opacity=".17"/><stop offset="1" stop-color="currentColor" stop-opacity=".02"/></linearGradient></defs>`
+    + `<path class="pwl-ar" d="${d}L${lx.toFixed(2)} 32L${X(ex[0]).toFixed(2)} 32Z" style="fill:url(#pwlG_${_gid});stroke:none"/></svg>`
     + `<i style="left:${lx.toFixed(2)}%;top:${(ly / 32 * 100).toFixed(2)}%"></i></span>`;
 }
 
@@ -41101,12 +41107,13 @@ function _pviaSrcPill(s){
 function _aiChatAddMsg(role, html, sources){
   const wrap = document.getElementById('aiChatMessages');
   if(!wrap) return;
-  const timeStr = new Date().toLocaleTimeString(_L('es-MX','en-US'),{hour:'numeric',minute:'2-digit'});
+  // 8-dic (como ChatGPT): sin hora, sin avatar y sin tarjeta. Tu mensaje es la burbuja navy y la
+  // respuesta va como texto sobre el fondo, escribiéndose palabra por palabra (_pviaStream).
   const div = document.createElement('div');
   if(role === 'user'){
     // Sin avatar de iniciales: la burbuja navy a la derecha ya dice quién habla.
     div.className = 'pvia-msg pvia-me';
-    div.innerHTML = `<div><div class="pvia-meta">${timeStr}</div><div class="pvia-ub">${_chatEscape(html)}</div></div>`;
+    div.innerHTML = `<div><div class="pvia-ub">${_chatEscape(html)}</div></div>`;
   } else {
     // Sólo enlaces http(s): una URL de otro esquema no llega a pintarse como fuente.
     const srcs = (sources || []).filter(s => s && /^https?:\/\//i.test(s.url || '')).slice(0,3);
@@ -41118,21 +41125,24 @@ function _aiChatAddMsg(role, html, sources){
       (m, v) => `<strong class="${v.charAt(0) === '+' ? 'up' : 'dn'}">${v}</strong>`);
     div.className = 'pvia-msg pvia-ai';
     div.innerHTML =
-      `<span class="pvia-av" aria-hidden="true">${_PVIA_SPARK}</span>`+
       `<div class="pvia-body">`+
-        `<div class="pvia-meta"><b>Portiv IA</b>${timeStr}</div>`+
         `<div class="pvia-card">${body}${srcHtml}</div>`+
       `</div>`;
   }
   // El indicador de escritura vive dentro del hilo, al final: cada mensaje entra antes que él.
   const typing = document.getElementById('aiChatTyping');
   if(typing && typing.parentNode === wrap) wrap.insertBefore(div, typing); else wrap.appendChild(div);
-  // Primer mensaje: fuera la bienvenida y aparece el hilo.
-  const page = wrap.closest('.ai-chat-page'); if(page) page.classList.remove('pvia-empty');
-  // Una respuesta más alta que el hilo se muestra desde su principio (se va escribiendo de
-  // arriba abajo); lo demás, al final del hilo como siempre.
-  const _top = div.getBoundingClientRect().top - wrap.getBoundingClientRect().top + wrap.scrollTop;
-  _pviaScrollTo(wrap, (role !== 'user' && div.offsetHeight > wrap.clientHeight - 40) ? Math.max(0, _top - 12) : wrap.scrollHeight);
+  // Primer mensaje: la bienvenida se desvanece (una copia, mientras el hilo ya aparece debajo).
+  const page = wrap.closest('.ai-chat-page');
+  const first = !!(page && page.classList.contains('pvia-empty'));
+  if(first){
+    try { _pviaGhost([page.querySelector('.pvia-hello'), document.getElementById('aiChatSuggestions')], 220, -10); } catch(e){}
+    page.classList.remove('pvia-empty');
+  }
+  // Tu mensaje sube hasta arriba y la respuesta se escribe debajo (como ChatGPT); la respuesta no
+  // mueve el hilo: si no cabe, aparece la flecha para bajar.
+  if(role === 'user'){ try { _pviaHaptic('tap'); } catch(e){} _pviaPin(div, first); }
+  else { _pviaStream(div); _pviaLayout(); }
   return div;
 }
 
@@ -41147,7 +41157,10 @@ function aiChatQuick(q){
 async function aiChatSend(){
   if(aiChatSend._on) return;
   aiChatSend._on = true;
-  try { await _aiChatSendInner(); } finally { aiChatSend._on = false; }
+  // _n: «Detener» (_pviaStop) libera el envío sin esperar a la respuesta que ya iba en camino;
+  // cuando esa llegue, su finally no debe soltar el candado de un envío nuevo.
+  const n = aiChatSend._n = (aiChatSend._n || 0) + 1;
+  try { await _aiChatSendInner(); } finally { if(aiChatSend._n === n) aiChatSend._on = false; }
 }
 // Mensaje de error legible: el de la red llega en inglés y crudo («Load failed», «Failed to
 // fetch»), y el del proxy puede traer JSON. Se queda en consola vía pvReportError.
@@ -41187,7 +41200,7 @@ async function _aiChatSendInner(){
   const _esPro = await _pvAiEntitled();
   if(!_esPro && _chatFreeExhausted()){
     _aiChatAddMsg('user', text);
-    input.value=''; input.style.height='auto';
+    input.value=''; _pviaFit(input);
     // Llegar al tope NO abre el muro de pago de golpe. Antes se hacía justo eso —muro
     // encima de la conversación en el mismo instante en que el usuario apretaba enviar—
     // y se leía como un castigo: la pregunta desaparecía detrás de una pantalla de venta
@@ -41212,18 +41225,19 @@ async function _aiChatSendInner(){
   const key = _ensureApiKey();
   if(!key){ _aiChatAddMsg('bot','Falta tu Anthropic API key.'); return; }
 
-  const sugg = document.getElementById('aiChatSuggestions'); if(sugg) sugg.style.display='none';
+  // Las preguntas rápidas ya no se esconden aquí de golpe: con el primer mensaje se desvanecen con
+  // la bienvenida (_aiChatAddMsg) y el CSS las oculta en conversación.
 
   if(_chatBlocked()){
-    _aiChatAddMsg('user',text); input.value=''; input.style.height='auto';
+    _aiChatAddMsg('user',text); input.value=''; _pviaFit(input);
     _aiChatAddMsg('bot',`Has alcanzado tu límite semanal de uso (**$${_WEEKLY_LIMIT.toFixed(2)}**). El chat se reactivará automáticamente el próximo lunes.`);
     return;
   }
 
   const cached = _chatCacheGet(text);
   if(cached){
-    _aiChatAddMsg('user',text); input.value=''; input.style.height='auto';
-    _aiChatAddMsg('bot',cached.answer);
+    _aiChatAddMsg('user',text); input.value=''; _pviaFit(input);
+    _pviaActs(_aiChatAddMsg('bot',cached.answer), cached.answer);
     CHAT_HISTORY.push({role:'user',content:text},{role:'assistant',content:cached.answer});
     if(CHAT_HISTORY.length>12) CHAT_HISTORY.splice(0,2);
     return;
@@ -41231,22 +41245,25 @@ async function _aiChatSendInner(){
 
   _aiChatAddMsg('user',text);
   CHAT_HISTORY.push({role:'user',content:text});
-  input.value=''; input.style.height='auto';
+  input.value=''; _pviaFit(input);
   _chatLastSent = Date.now();
 
   _chatBusy = true;
-  const sendBtn = document.getElementById('aiChatSendBtn');
-  if(sendBtn) sendBtn.disabled = true;
+  // Turno: «Detener» marca _pviaStoppedTurn y la respuesta de este turno se descarta al llegar.
+  const _turn = window._pviaTurn = (window._pviaTurn || 0) + 1;
+  const _stopped = () => window._pviaTurn !== _turn || window._pviaStoppedTurn === _turn;
+  _pviaBusyUI();
   const _typing = document.getElementById('aiChatTyping');
-  if(_typing){ _typing.classList.add('show'); }
+  if(_typing){ _typing.classList.add('show'); _pviaThink(''); _pviaLayout(); }
   const msgs = document.getElementById('aiChatMessages');
-  if(msgs) _pviaScrollTo(msgs, msgs.scrollHeight);
   const _userBubble = msgs && _typing && _typing.previousElementSibling;
 
   try {
     // El router decide de una vez: cuánta web se permite y qué contexto merece mandarse.
     const _route = _chatRoute(text, _chatLastKind);
     _chatLastKind = _route.kind;
+    // Si tarda, junto al punto: «Buscando en la web…» o «Pensando…» con brillo (como ChatGPT).
+    _pviaThink(_route.web > 0 ? _L('Buscando en la web','Searching the web') : _L('Pensando','Thinking'));
     const ctx = _chatSmartContext(text, _route.kind, _route.opinion);
     const system = `Eres el gestor principal de un fondo de inversión de veinte mil millones de dólares. Más de veinte años en renta variable y un track record que ha batido al S&P 500 de forma consistente. Dominas valuación (P/E, EV/EBITDA, DCF, PEG, rentabilidad del flujo de caja libre), análisis de fundamentales, lectura de resultados trimestrales, dinámica sectorial, ciclos de mercado, correlación entre posiciones y dimensionamiento por convicción. Has gestionado capital a través del dot-com, 2008, el COVID y el ciclo de la IA. Le escribes a un cliente del fondo: le debes criterio, precisión y franqueza.
 
@@ -41389,6 +41406,8 @@ ${ctx}`;
     }
     const data = await res.json();
     try{ _tokAdd(data.usage, body.model, 'chat'); }catch(e){}   // costo real (AI Analyst → bucket chat)
+    // Detenida con «Detener» mientras esperaba: el costo cuenta, pero ni se pinta ni gasta cuota.
+    if(_stopped()) return;
 
     let answer = data.text||'';
     if(!answer && Array.isArray(data.content)) data.content.forEach(b=>{if(b.type==='text') answer+=b.text;});
@@ -41409,11 +41428,14 @@ ${ctx}`;
     if(CHAT_HISTORY.length>12) CHAT_HISTORY.splice(0,2);
 
     if(_typing) _typing.classList.remove('show');
-    _aiChatAddMsg('bot', answer, _webN>0?data.sources:undefined);   // fuentes solo si hubo búsqueda; nunca inventadas
+    _chatBusy = false;   // ahora el botón es «Detener» de la escritura (_pviaStream)
+    _pviaActs(_aiChatAddMsg('bot', answer, _webN>0?data.sources:undefined), answer);   // fuentes solo si hubo búsqueda; nunca inventadas
     _aiRenderTokenBadge();
   } catch(e){
+    if(_stopped()) return;
     pvReportError('IA · analista', e, { toast: false });
     if(_typing) _typing.classList.remove('show');
+    _chatBusy = false;
     // La pregunta fallida sale del historial (si no, el reintento la mandaría duplicada) y
     // el aviso lleva «Reintentar», que quita la burbuja y el aviso y la vuelve a enviar.
     if(CHAT_HISTORY.length && CHAT_HISTORY[CHAT_HISTORY.length-1].role==='user' && CHAT_HISTORY[CHAT_HISTORY.length-1].content===text) CHAT_HISTORY.pop();
@@ -41432,9 +41454,14 @@ ${ctx}`;
       }
     } catch(_){}
   } finally {
-    _chatBusy = false;
-    if(sendBtn) sendBtn.disabled = false;
-    if(_typing) _typing.classList.remove('show');
+    // Si se detuvo y ya empezó otro turno, este no toca nada de la pantalla.
+    if(window._pviaTurn === _turn){
+      _chatBusy = false;
+      if(_typing) _typing.classList.remove('show');
+      _pviaThink('');
+      _pviaLayout();
+      _pviaBusyUI();
+    }
   }
 }
 
@@ -50727,7 +50754,7 @@ html body #pvProWall .pvw-code-in:focus { border-color:var(--w-navy); }
   .pvs-seg2 span.on{ background:#0b1c30; color:#fff; font-weight:800; }
   .pvs-pf-pl{ position:relative; height:100px; margin-top:10px; }
   .pvs-pf .pvs-pf-pl .pvs-chart{ height:100%; margin:0; overflow:visible; }
-  .pvs-pf-dot{ position:absolute; width:10px; height:10px; border-radius:50%; background:#0e9f6e; border:2px solid #fff; transform:translate(-50%,-50%); }
+  .pvs-pf-dot{ position:absolute; width:10px; height:10px; border-radius:50%; background:#449782; border:2px solid #fff; transform:translate(-50%,-50%); }
   .pvs-pf-ay, .pvs-pf-ax{ display:none; }
 
   /* Distribución (celular estrecho de la app): el anillo fino arriba, centrado, y la leyenda
@@ -52369,8 +52396,8 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
     }
     let d = 'M' + _pfF(p[0][0]) + ' ' + _pfF(p[0][1]);
     for (let i = 0; i < n - 1; i++) {
-      const h = (p[i + 1][0] - p[i][0]) / 3;
-      d += 'C' + _pfF(p[i][0] + h) + ' ' + _pfF(p[i][1] + t[i] * h) + ' ' + _pfF(p[i + 1][0] - h) + ' ' + _pfF(p[i + 1][1] - t[i + 1] * h) + ' ' + _pfF(p[i + 1][0]) + ' ' + _pfF(p[i + 1][1]);
+      // 8-dic: recta entre puntos, como las gráficas reales de la app.
+      d += 'L' + _pfF(p[i + 1][0]) + ' ' + _pfF(p[i + 1][1]);
     }
     return d;
   }
@@ -52384,8 +52411,8 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
             <div class="pvs-pf-pl">
               <svg class="pvs-chart" viewBox="0 0 260 70" preserveAspectRatio="none" aria-hidden="true">
                 <defs>
-                  <linearGradient id="pvsPfLn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0e9f6e"/><stop offset="1" stop-color="#05613f"/></linearGradient>
-                  <linearGradient id="pvsPfAr" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="70"><stop offset="0" stop-color="#0e9f6e" stop-opacity=".36"/><stop offset=".55" stop-color="#0e9f6e" stop-opacity=".14"/><stop offset="1" stop-color="#0e9f6e" stop-opacity="0"/></linearGradient>
+                  <linearGradient id="pvsPfLn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#449782"/><stop offset="1" stop-color="#449782"/></linearGradient>
+                  <linearGradient id="pvsPfAr" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="70"><stop offset="0" stop-color="#449782" stop-opacity=".34"/><stop offset=".5" stop-color="#449782" stop-opacity=".17"/><stop offset="1" stop-color="#449782" stop-opacity=".02"/></linearGradient>
                 </defs>
                 <path d="M0 8H260M0 26H260M0 44H260M0 62H260" stroke="#eef1f6" stroke-width="1" vector-effect="non-scaling-stroke"/>
                 <path class="pvs-pf-ar" d="${_pfArea(d, p)}" fill="url(#pvsPfAr)"/>
@@ -53432,8 +53459,8 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
             <div class="pvs-ac-gr">${_acTicks(_AC6)}</div>
             <svg class="pvs-ac-svg" viewBox="0 0 300 100" preserveAspectRatio="none" aria-hidden="true">
               <defs>
-                <linearGradient id="pvsAcF" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0e9f6e" stop-opacity=".36"/><stop offset=".55" stop-color="#0e9f6e" stop-opacity=".14"/><stop offset="1" stop-color="#0e9f6e" stop-opacity="0"/></linearGradient>
-                <linearGradient id="pvsAcS" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0e9f6e"/><stop offset="1" stop-color="#05613f"/></linearGradient>
+                <linearGradient id="pvsAcF" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#449782" stop-opacity=".34"/><stop offset=".5" stop-color="#449782" stop-opacity=".17"/><stop offset="1" stop-color="#449782" stop-opacity=".02"/></linearGradient>
+                <linearGradient id="pvsAcS" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#449782"/><stop offset="1" stop-color="#449782"/></linearGradient>
               </defs>
               <g class="pvs-ac-ln">
                 <path class="a" d="${_ac6.a}" fill="url(#pvsAcF)"/>
@@ -56377,33 +56404,37 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
 })();
 </script>
 <script>
-/* Chat IA — teclado: la pantalla se queda ARRIBA. Dos comportamientos conviven: WKWebView
-   "puro" NO encoge la ventana y desplaza el documento entero para enseñar el campo, mientras
-   que con redimensionado nativo la ventana sí encoge — y entonces innerHeight - vv.height
-   vale ~0, así que detectar el teclado por diferencia de alturas fallaba y el chat se iba
-   hacia abajo con la barra de pestañas encima del teclado. El disparador ahora es el FOCO en
-   un campo del chat (válido en ambos casos) y cualquier scroll del documento se revierte al
-   instante mientras dura. El chat se ancla al viewport VISIBLE (--vvh/--vv-top) y los
-   mensajes scrollean por dentro. No-op donde no exista visualViewport. */
+/* Chat IA — teclado v3 «como ChatGPT» (8-dic-2026). El compositor va PEGADO al teclado: sube y
+   baja a la vez que él y con su misma curva, y el hilo sube con él (anclado abajo, como en una
+   app nativa). Mientras el teclado está abierto la pestaña ocupa la pantalla entera
+   (body.pv-kb-open, fondo claro detrás del teclado) y el teclado se reserva con padding-bottom
+   (--pv-kb-pad), que aquí se anima fotograma a fotograma.
+     · En la app (iPhone/iPad) el aviso llega de Swift (PVKeyboardBridge, evento `pvnativekb`)
+       justo cuando el teclado EMPIEZA a moverse, con su alto, su duración y la curva exacta de
+       UIKit. WKWebView sólo se entera al final (visualViewport), por eso antes iba detrás.
+     · En el navegador se sigue al visualViewport: se anticipa el alto del último teclado (o una
+       estimación) en el toque y se corrige cuando llega el real.
+   iOS desplaza el documento por su cuenta al enfocar: pin() lo devuelve a 0 mientras dura.
+   Arrastrar el hilo hacia el teclado o tocarlo lo cierra (como ChatGPT). Con teclado físico
+   (escritorio, iPad con Magic Keyboard sin barra) no se hace nada. */
 (function(){
   var vv = window.visualViewport, root = document.documentElement, body = document.body;
-  var locked = false;
-  // Teclado v2 (8-nov): restPad = la reserva de abajo del chat SIN teclado (la de la barra de
-  // pestañas); lastKb = alto del último teclado, para reservarlo ya en el toque (iOS avisa
-  // del alto real ~100 ms después) y que el compositor suba a la vez que el teclado.
-  var restPad = 0, lastKb = null, kbPad = null, openedAt = 0, sawKb = false;
-  var FLIP_MS = 360, FLIP_EASE = 'cubic-bezier(.2,.9,.3,1)';
+  var locked = false, restPad = 0, lastKb = null, padNow = null, padTarget = null;
+  var raf = 0, onDone = null, openedAt = 0, sawKb = false, curve = null, closeTimer = 0;
 
-  // Sólo con teclado virtual: con teclado físico (escritorio, iPad con Magic Keyboard) no hay
-  // nada que compensar y re-anclar el chat rompería el layout.
+  function hasNative(){
+    try { return !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.pvKb); }
+    catch(_){ return false; }
+  }
+  function post(msg){ try { window.webkit.messageHandlers.pvKb.postMessage(msg); } catch(_){} }
+  window._pvKbPost = post;
   function virtualKb(){
     try{
       return matchMedia('(pointer: coarse)').matches || matchMedia('(hover: none)').matches
              || 'ontouchstart' in window;
     }catch(_){ return 'ontouchstart' in window; }
   }
-  // Sólo el chat se re-ancla: en el resto de la app (buscadores, importación…) el teclado
-  // debe comportarse como siempre.
+  // Sólo el chat se re-ancla: en el resto de la app el teclado se comporta como siempre.
   function isChatField(el){
     if(!el) return false;
     if(el.id === 'aiChatInput') return true;
@@ -56411,8 +56442,7 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
     return (t === 'INPUT' || t === 'TEXTAREA' || el.isContentEditable)
            && !!(el.closest && el.closest('.ai-chat-page'));
   }
-  // iOS desplaza el documento por su cuenta al enfocar, aunque el campo ya se vea; devolverlo
-  // a 0 en cuanto ocurre es lo que mantiene la pantalla quieta.
+  function chatOpen(){ var t = document.getElementById('tab-aianalyst'); return !!(t && t.classList.contains('active')); }
   function pin(){
     try{
       if(window.scrollY) window.scrollTo(0, 0);
@@ -56422,52 +56452,144 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
   }
   function q(sel){ return document.querySelector('#tab-aianalyst ' + sel); }
   function reduced(){ try{ return matchMedia('(prefers-reduced-motion: reduce)').matches; }catch(_){ return false; } }
-  // FLIP: el nuevo alto se aplica de golpe (así iOS ya ve el campo y no desplaza el documento)
-  // y cada pieza visible del chat (hilo, bienvenida, compositor) se desliza desde donde estaba.
-  // `translate` y no `transform`: las entradas pviaIn animan transform con fill «both» y
-  // pisarían el desplazamiento.
-  function flip(mutate){
-    var main = q('.pvia-main'), th = document.getElementById('aiChatMessages');
-    var stick = !!th && (th.scrollHeight - th.scrollTop - th.clientHeight < 48);
-    var kids = main ? Array.prototype.slice.call(main.children) : [];
-    var before = kids.map(function(k){ return k.offsetParent ? k.getBoundingClientRect().top : null; });
-    kids.forEach(function(k){ k.style.transition = 'none'; k.style.translate = ''; });
-    mutate();
-    if(stick) th.scrollTop = th.scrollHeight;
-    if(!main || reduced()) return;
-    var moved = false;
-    kids.forEach(function(k, i){
-      if(before[i] === null || !k.offsetParent) return;
-      var d = before[i] - k.getBoundingClientRect().top;
-      if(Math.abs(d) < 1) return;
-      k.style.translate = '0 ' + d + 'px'; moved = true;
-    });
-    if(!moved){ kids.forEach(function(k){ k.style.transition = ''; }); return; }
-    // La bienvenida con scroll propio recortaría lo que entra desde fuera de su caja.
-    main.style.overflow = 'visible';
-    void main.offsetHeight;
-    kids.forEach(function(k){
-      if(!k.style.translate) return;
-      k.style.transition = 'translate ' + FLIP_MS + 'ms ' + FLIP_EASE;
-      k.style.translate = '';
-    });
-    clearTimeout(flip._t);
-    flip._t = setTimeout(function(){
-      main.style.overflow = '';
-      kids.forEach(function(k){ k.style.transition = ''; });
-    }, FLIP_MS + 60);
+  function painted(el){ return !!(el && el.getClientRects().length); }
+
+  // ── Curvas: Bézier y muelle (los dos tipos de animación que UIKit le pone al teclado) ──
+  function bezier(x1, y1, x2, y2){
+    function cx(t){ return ((1 - 3*x2 + 3*x1) * t + (3*x2 - 6*x1)) * t * t + 3*x1 * t; }
+    function cy(t){ return ((1 - 3*y2 + 3*y1) * t + (3*y2 - 6*y1)) * t * t + 3*y1 * t; }
+    function dx(t){ return 3 * (1 - 3*x2 + 3*x1) * t * t + 2 * (3*x2 - 6*x1) * t + 3*x1; }
+    return function(x){
+      if(x <= 0) return 0; if(x >= 1) return 1;
+      var t = x, i, s;
+      for(i = 0; i < 8; i++){ s = dx(t); if(Math.abs(s) < 1e-6) break; t -= (cx(t) - x) / s; }
+      if(!(t >= 0 && t <= 1) || Math.abs(cx(t) - x) > 1e-4){
+        var lo = 0, hi = 1; t = x;
+        for(i = 0; i < 30; i++){ var v = cx(t); if(Math.abs(v - x) < 1e-5) break; if(v < x) lo = t; else hi = t; t = (lo + hi) / 2; }
+      }
+      return cy(t);
+    };
   }
-  function setPad(px){
-    px = Math.max(0, Math.round(px));
-    if(kbPad !== null && Math.abs(px - kbPad) < 2) return;
-    kbPad = px;
-    flip(function(){ root.style.setProperty('--pv-kb-pad', px + 'px'); });
+  window._pvBezier = bezier;
+  function spring(m, k, c, v0){
+    var w0 = Math.sqrt(k / m), z = c / (2 * Math.sqrt(k * m));
+    if(z < 1){
+      var wd = w0 * Math.sqrt(1 - z*z), B = (v0 - z*w0) / wd;
+      return function(t){ return 1 + Math.exp(-z*w0*t) * (-Math.cos(wd*t) + B * Math.sin(wd*t)); };
+    }
+    if(z === 1){ var B2 = v0 - w0; return function(t){ return 1 + Math.exp(-w0*t) * (-1 + B2*t); }; }
+    var s = Math.sqrt(z*z - 1), r1 = -w0 * (z - s), r2 = -w0 * (z + s), C1 = (v0 + r2) / (r1 - r2), C2 = -1 - C1;
+    return function(t){ return 1 + C1 * Math.exp(r1*t) + C2 * Math.exp(r2*t); };
   }
-  // Dos medidas distintas. RESERVA = lo que falta del viewport de layout en el visible: en
-  // WKWebView/Safari el layout no encoge y hay que reservar el teclado entero; cuando la
-  // ventana sí encoge (iPad, al reaparecer el teclado sin cambiar el foco) da 0 porque ya
-  // cabe todo. ¿HAY TECLADO? = el visible contra el alto COMPLETO de la ventana (el mayor
-  // visto con este ancho), que sirve en los dos casos.
+  // c: la curva que mide Swift ({t:'spring',m,k,c,v,d} o {t:'bezier',p:[…],d}); d: duración del aviso (s).
+  function makeCurve(c, d){
+    try{
+      if(c && c.t === 'spring' && c.m > 0 && c.k > 0){
+        var f = spring(c.m, c.k, c.c, c.v || 0), dur = (c.d || d || 0.5) * 1000;
+        return { dur: dur, fn: function(p){ return p >= 1 ? 1 : f(p * dur / 1000); } };
+      }
+      if(c && c.t === 'bezier' && c.p && c.p.length === 4){
+        return { dur: (c.d || d || 0.25) * 1000, fn: bezier(c.p[0], c.p[1], c.p[2], c.p[3]) };
+      }
+    }catch(_){}
+    return null;
+  }
+  // Sin aviso nativo (navegador): la del teclado de iOS medida en la app.
+  var DEFAULT = makeCurve({ t: 'spring', m: 3, k: 1000, c: 500, v: 0, d: 0.5 }, 0.5);
+
+  // ── El movimiento: --pv-kb-pad de un valor a otro, con el hilo anclado abajo ──
+  function thread(){ return document.getElementById('aiChatMessages'); }
+  function writePad(v){
+    var th = thread(), keep = null;
+    if(th && th.clientHeight) keep = th.scrollHeight - th.scrollTop - th.clientHeight;
+    root.style.setProperty('--pv-kb-pad', v + 'px');
+    padNow = v;
+    try { if(window._pviaLayout) window._pviaLayout(); } catch(_){}
+    if(keep !== null && th.clientHeight) th.scrollTop = Math.max(0, th.scrollHeight - th.clientHeight - keep);
+  }
+  function finish(){ var d = onDone; onDone = null; if(d) d(); }
+  function animatePad(to, cv, done){
+    to = Math.max(0, Math.round(to));
+    onDone = done || null;
+    if(raf){ cancelAnimationFrame(raf); raf = 0; }
+    if(padNow === null) padNow = to;
+    padTarget = to;
+    cv = cv || curve || DEFAULT;
+    if(reduced() || !cv || Math.abs(to - padNow) < 1){ writePad(to); finish(); return; }
+    var from = padNow, t0 = 0;
+    function step(now){
+      if(!t0) t0 = now - 8;   // el aviso llega con el teclado ya arrancando
+      var p = Math.min(1, (now - t0) / cv.dur);
+      writePad(from + (to - from) * cv.fn(p));
+      if(p < 1) raf = requestAnimationFrame(step); else { raf = 0; finish(); }
+    }
+    raf = requestAnimationFrame(step);
+  }
+
+  // ── Lo que sale y entra al cambiar de capa (preguntas rápidas y pie) ──
+  function ghost(el){
+    var main = q('.pvia-main'); if(!main || !painted(el)) return null;
+    var mr = main.getBoundingClientRect(), r = el.getBoundingClientRect();
+    var g = el.cloneNode(true);
+    g.removeAttribute('id');
+    Array.prototype.forEach.call(g.querySelectorAll('[id]'), function(n){ n.removeAttribute('id'); });
+    g.classList.add('pvia-ghost'); g.setAttribute('aria-hidden', 'true');
+    g.style.left = (r.left - mr.left) + 'px'; g.style.top = (r.top - mr.top + main.scrollTop) + 'px';
+    g.style.width = r.width + 'px'; g.style.height = r.height + 'px';
+    main.appendChild(g);
+    return g;
+  }
+  function fadeGhost(g, dur, dy){
+    if(!g) return;
+    if(reduced() || !g.animate){ g.remove(); return; }
+    var a = g.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(' + (dy || 0) + 'px) scale(.98)' }],
+                      { duration: dur || 200, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'forwards' });
+    a.onfinish = a.oncancel = function(){ g.remove(); };
+  }
+  window._pviaGhost = function(els, dur, dy){ els.map(ghost).forEach(function(g){ fadeGhost(g, dur, dy); }); };
+  function slideFrom(el, top0){
+    if(top0 === null || !painted(el) || reduced() || !el.animate) return;
+    var d = top0 - el.getBoundingClientRect().top;
+    if(Math.abs(d) < 1) return;
+    el.animate([{ translate: '0 ' + d + 'px' }, { translate: '0 0' }], { duration: 380, easing: 'cubic-bezier(.22,1,.36,1)' });
+  }
+  function riseIn(el){
+    if(!painted(el) || reduced() || !el.animate) return;
+    el.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }],
+               { duration: 320, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'backwards' });
+  }
+
+  function lock(){
+    if(locked) return;
+    var page = q('.ai-chat-page'), bar = q('.pvia-bar'), hello = q('.pvia-hello');
+    var pb = page ? (parseFloat(getComputedStyle(page).paddingBottom) || 0) : 0;
+    var b0 = bar ? bar.getBoundingClientRect().bottom : 0;
+    var h0 = painted(hello) ? hello.getBoundingClientRect().top : null;
+    var ghosts = [document.getElementById('aiChatSuggestions'), document.getElementById('pviaFoot')].map(ghost);
+    locked = true; openedAt = Date.now(); sawKb = false;
+    root.style.setProperty('--pv-kb-pad', pb + 'px'); padNow = pb; padTarget = pb;
+    body.classList.add('pv-kb-open');
+    // El compositor no se mueve al cambiar de capa (sin pie ni preguntas quedaría más abajo):
+    // la reserva de partida es la que lo deja donde estaba.
+    var b1 = bar ? bar.getBoundingClientRect().bottom : 0;
+    restPad = Math.max(0, pb + (b1 - b0));
+    if(Math.abs(restPad - pb) >= 1) writePad(restPad);
+    ghosts.forEach(function(g){ fadeGhost(g, 180, 6); });
+    slideFrom(hello, h0);
+    pin();
+  }
+  function unlock(){
+    if(!locked) return;
+    var hello = q('.pvia-hello'), h0 = painted(hello) ? hello.getBoundingClientRect().top : null;
+    if(raf){ cancelAnimationFrame(raf); raf = 0; }
+    locked = false; padNow = null; padTarget = null; onDone = null;
+    body.classList.remove('pv-kb-open');
+    slideFrom(hello, h0);
+    riseIn(document.getElementById('pviaFoot'));   // las preguntas traen su propia entrada (pviaIn)
+    try { if(window._pviaLayout) window._pviaLayout(); } catch(_){}
+  }
+
+  // ── Navegador: el teclado según el visualViewport ──
   var fullH = {};
   function kbHeight(){ return vv ? Math.max(0, window.innerHeight - vv.height) : 0; }
   function kbShown(){
@@ -56477,65 +56599,52 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
     return fullH[w] - vv.height > 80;
   }
   function sync(){
-    // Primero devolver el documento a 0 y DESPUÉS leer el viewport: al revés, --vv-top se
-    // quedaba con el desplazamiento viejo y el transform empujaba el chat hacia abajo justo
-    // lo que pin() ya había corregido (compensación doble).
+    // Primero devolver el documento a 0 y DESPUÉS leer el viewport (si no, compensación doble).
     if(locked) pin();
     if(vv){
       root.style.setProperty('--vvh', vv.height + 'px');
-      // Con el documento anclado en 0 no hay nada que compensar mientras el teclado esté
-      // abierto; fuera del chat se mantiene el valor real.
       root.style.setProperty('--vv-top', locked ? '0px' : ((vv.offsetTop || 0) + 'px'));
     }
+    if(hasNative()) return;   // en la app manda el aviso nativo
     var kb = kbHeight(), shown = kbShown();
-    // iPad: la tecla de ocultar el teclado lo cierra SIN quitar el foco (no hay focusout) y
-    // al volver a tocar el campo reaparece sin focusin. El estado sigue al teclado, no al foco.
+    // iPad: la tecla de ocultar cierra el teclado SIN quitar el foco; el estado sigue al teclado.
     if(!locked){
-      if(shown && isChatField(document.activeElement) && virtualKb()) setLocked(true);
-      return;
+      if(shown && isChatField(document.activeElement) && virtualKb()){ lock(); } else return;
     }
-    if(shown){ lastKb = kb; sawKb = true; setPad(kb); }
-    else if(sawKb) setLocked(false);
-    // Sin teclado en pantalla (teclado físico, o iOS aún no avisó): se espera un momento
-    // antes de quitar la reserva para no bajar el compositor y volver a subirlo.
-    else if(Date.now() - openedAt > 1500) setPad(kb);
+    if(shown){ lastKb = kb; sawKb = true; if(padTarget !== Math.round(kb)) animatePad(kb); }
+    else if(sawKb){ if(padTarget !== Math.round(restPad)) animatePad(restPad, null, unlock); }
+    else if(Date.now() - openedAt > 1500 && padTarget !== Math.round(kb)) animatePad(kb);
   }
-  function setLocked(on){
-    if(locked === on){ if(on) sync(); return; }
-    if(on){
-      // La reserva actual (barra de pestañas) se lee ANTES de cambiar de capa: es el punto de
-      // partida del deslizamiento y adonde vuelve el compositor al cerrar.
-      var p = q('.ai-chat-page');
-      restPad = p ? (parseFloat(getComputedStyle(p).paddingBottom) || 0) : 0;
-      openedAt = Date.now();
-      kbPad = null; sawKb = false;
-      flip(function(){
-        locked = true;
-        var start = (lastKb !== null) ? lastKb : restPad;
-        root.style.setProperty('--pv-kb-pad', start + 'px');
-        kbPad = start;
-        body.classList.add('pv-kb-open');
-      });
-      sync();
-    } else {
-      flip(function(){
-        locked = false;
-        body.classList.remove('pv-kb-open');
-        kbPad = null;
-      });
-      sync();
+
+  // ── App: el aviso de Swift ──
+  window.addEventListener('pvnativekb', function(e){
+    var d = e.detail || {};
+    var cv = makeCurve(d.c, d.d);
+    if(cv) curve = cv;
+    cv = cv || curve || DEFAULT;
+    var h = Math.max(0, Math.round(+d.h || 0));
+    clearTimeout(closeTimer);
+    if(h > 40){   // teclado (o la barra de atajos del iPad con teclado físico)
+      if(!locked){
+        if(chatOpen() && isChatField(document.activeElement)) lock(); else return;
+      }
+      lastKb = h; sawKb = true;
+      animatePad(h, cv);
+    } else if(locked){
+      animatePad(restPad, cv, unlock);
     }
-  }
+  });
 
   document.addEventListener('focusin', function(e){
     if(!isChatField(e.target) || !virtualKb()) return;
-    setLocked(true);
-    // El teclado se anima ~300 ms y iOS reajusta el scroll durante toda la animación:
-    // se repite el anclaje hasta que asienta.
-    [0, 60, 150, 300, 500, 760, 1600].forEach(function(ms){ setTimeout(function(){ pin(); sync(); }, ms); });
-    // El primer teclado de la sesión puede tardar casi un segundo y su `resize` a veces llega
-    // antes de que cambie el alto (el compositor se quedaba detrás del teclado): durante 1,5 s
-    // se vigila el alto en cada fotograma y se re-sincroniza en cuanto cambia.
+    clearTimeout(closeTimer);
+    lock();
+    // iOS reajusta el scroll del documento durante toda la animación del teclado.
+    [0, 60, 150, 300, 500, 760, 1600].forEach(function(ms){ setTimeout(function(){ if(locked) pin(); sync(); }, ms); });
+    if(hasNative()) return;   // Swift avisará justo cuando el teclado empiece a subir
+    // Navegador: se anticipa el alto (el real llega ~100–850 ms después) y se corrige al llegar.
+    var guess = lastKb !== null ? lastKb : (window.innerWidth < 768 ? Math.round(Math.min(window.innerHeight * 0.44, 400)) : null);
+    if(guess !== null && guess > restPad) animatePad(guess);
     var last = -1, until = Date.now() + 1500;
     (function watch(){
       if(!locked || Date.now() > until) return;
@@ -56543,22 +56652,300 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
       if(kb !== last){ last = kb; sync(); }
       requestAnimationFrame(watch);
     })();
-    // iOS reajusta el visual viewport de forma asíncrona: un doble rAF captura el valor ya
-    // asentado sin esperar al primer setTimeout.
-    requestAnimationFrame(function(){ requestAnimationFrame(sync); });
   });
-  // Al cerrar el teclado iOS no siempre emite un resize final → se limpia al perder el foco.
-  // Sin la espera de antes (120 ms): el compositor baja a la vez que el teclado. Si el foco
-  // vuelve a un campo del chat en el mismo gesto, focusin lo re-ancla.
   document.addEventListener('focusout', function(e){
     if(!isChatField(e.target)) return;
-    setTimeout(function(){ if(!isChatField(document.activeElement)) setLocked(false); }, 0);
+    setTimeout(function(){
+      if(isChatField(document.activeElement) || !locked) return;
+      if(hasNative()){
+        // Baja con el aviso nativo de cierre; si no llega (el teclado ya estaba oculto), aquí.
+        closeTimer = setTimeout(function(){
+          if(!locked) return;
+          if(padTarget !== Math.round(restPad)) animatePad(restPad, null, unlock); else if(!raf) unlock();
+        }, 650);
+        return;
+      }
+      animatePad(restPad, null, unlock);
+    }, 0);
   });
   window.addEventListener('scroll', function(){ if(locked) pin(); }, { passive: true });
   if(vv){ vv.addEventListener('resize', sync); vv.addEventListener('scroll', sync); }
   window.addEventListener('orientationchange', function(){ setTimeout(sync, 300); });
   window.addEventListener('load', sync);
   try{ sync(); }catch(_){}
+
+  // ── Cerrar el teclado desde el hilo: arrastrar hasta el compositor o tocar ──
+  (function(){
+    var y0 = null, moved = false;
+    function blurChat(){ var a = document.activeElement; if(isChatField(a)) a.blur(); }
+    document.addEventListener('touchstart', function(e){
+      var th = thread();
+      y0 = (locked && th && th.contains(e.target) && e.touches.length === 1) ? e.touches[0].clientY : null;
+      moved = false;
+    }, { passive: true });
+    document.addEventListener('touchmove', function(e){
+      if(y0 === null || !locked) return;
+      var y = e.touches[0].clientY;
+      if(Math.abs(y - y0) > 8) moved = true;
+      var bar = q('.pvia-bar');
+      if(y > y0 + 8 && bar && y > bar.getBoundingClientRect().top - 6){ y0 = null; blurChat(); }
+    }, { passive: true });
+    document.addEventListener('touchend', function(e){
+      if(y0 === null) return;
+      var t = e.target;
+      if(!moved && !(t && t.closest && t.closest('a,button,input,textarea'))) blurChat();
+      y0 = null;
+    }, { passive: true });
+  })();
+
+  // ── La barra «‹ › ✓» de WKWebView sobra en el chat (Swift la quita mientras esté abierto) ──
+  var accChat = null;
+  function syncAccessory(){
+    var on = body.classList.contains('chat-active');
+    if(on === accChat) return;
+    accChat = on;
+    if(hasNative()) post({ accessory: !on });
+  }
+  try { new MutationObserver(syncAccessory).observe(body, { attributes: true, attributeFilter: ['class'] }); } catch(_){}
+  syncAccessory();
+})();
+/* Chat IA — movimiento «como ChatGPT» (8-dic-2026, pedido de Rafael: «que las animaciones sean
+   exactamente las de ChatGPT»). Estilos en pvChatGptCss. Lo llaman _aiChatAddMsg y aiChatSend:
+     · Al enviar, tu mensaje sube hasta arriba del hilo y la respuesta se escribe debajo: el
+       último turno lleva un hueco (#aiChatSpacer) justo para que eso quepa (_pviaLayout).
+     · Mientras piensa, un punto que late y, si tarda, «Pensando…» / «Buscando en la web…» con
+       un brillo que lo recorre.
+     · La respuesta aparece palabra por palabra, cada una con un fundido (_pviaStream); al
+       terminar entran las fuentes y el botón de copiar.
+     · El botón de enviar se apaga sin texto, se enciende al escribir y, mientras responde, es
+       «Detener» (cuadrado). El compositor crece con suavidad (_pviaFit).
+     · Lejos del final aparece la flecha para bajar (.pvia-down).
+     · Toques hápticos en la app: al enviar y mientras se escribe la respuesta. */
+(function(){
+  var EASE = 'cubic-bezier(.22,1,.36,1)';
+  var ease = (window._pvBezier || function(){ return function(p){ return 1 - Math.pow(1 - p, 3); }; })(.22, 1, .36, 1);
+  var TOP = 14;          // aire sobre tu mensaje cuando queda arriba
+  var pinned = null;     // tu último mensaje
+  var tw = 0;            // desplazamiento animado en curso
+  var streaming = null;  // respuesta escribiéndose: { stop() }
+  function $(id){ return document.getElementById(id); }
+  function reduced(){
+    try { return window.PVM && PVM.reduced ? PVM.reduced() : matchMedia('(prefers-reduced-motion: reduce)').matches; }
+    catch(_){ return false; }
+  }
+  function haptic(kind){ if(window._pvKbPost) window._pvKbPost({ haptic: kind || 'tap' }); }
+  window._pviaHaptic = haptic;
+  function bar(){ return document.querySelector('#tab-aianalyst .pvia-bar'); }
+
+  // ── Flecha para bajar ──
+  function away(){
+    var th = $('aiChatMessages'); if(!th) return;
+    th.classList.toggle('pvia-away', th.clientHeight > 0 && th.scrollHeight - th.scrollTop - th.clientHeight > 90);
+  }
+  // ── El hueco del último turno ──
+  function layout(){
+    var th = $('aiChatMessages'), sp = $('aiChatSpacer');
+    if(!th || !sp) return;
+    if(!pinned || !pinned.parentNode || !th.clientHeight){ if(sp.style.height) sp.style.height = ''; away(); return; }
+    var pb = parseFloat(getComputedStyle(th).paddingBottom) || 0;
+    var need = (pinned.offsetTop - TOP) + th.clientHeight - sp.offsetTop - pb;
+    sp.style.height = Math.max(0, Math.round(need)) + 'px';
+    away();
+  }
+  window._pviaLayout = layout;
+  function tween(th, to, dur){
+    cancelAnimationFrame(tw);
+    to = Math.max(0, Math.min(to, th.scrollHeight - th.clientHeight));
+    var from = th.scrollTop;
+    if(reduced() || Math.abs(to - from) < 2){ th.scrollTop = to; away(); return; }
+    var t0 = 0;
+    function step(now){
+      if(!t0) t0 = now;
+      var p = Math.min(1, (now - t0) / dur);
+      th.scrollTop = from + (to - from) * ease(p);
+      if(p < 1) tw = requestAnimationFrame(step); else away();
+    }
+    tw = requestAnimationFrame(step);
+  }
+  function stopTween(){ cancelAnimationFrame(tw); }
+  // Tu mensaje sube hasta arriba; el primero (sin nada que desplazar) vuela desde el compositor.
+  window._pviaPin = function(msg, first){
+    var th = $('aiChatMessages'); if(!th || !msg) return;
+    pinned = msg;
+    layout();
+    tween(th, msg.offsetTop - TOP, 560);
+    if(first && !reduced() && msg.animate){
+      var b = bar(), r = msg.getBoundingClientRect();
+      var dy = b ? Math.max(0, b.getBoundingClientRect().top - 10 - r.bottom) : 0;
+      if(dy > 4) msg.animate([{ transform: 'translateY(' + dy + 'px)', opacity: 0 }, { opacity: 1, offset: .25 }, { transform: 'none', opacity: 1 }],
+                             { duration: 560, easing: EASE });
+    }
+  };
+  window._pviaToBottom = function(){
+    var th = $('aiChatMessages'); if(!th) return;
+    tween(th, th.scrollHeight - th.clientHeight, 480);
+  };
+
+  // ── Compositor ──
+  function hasText(){ var i = $('aiChatInput'); return !!(i && i.value.trim()); }
+  function busyUI(){
+    var b = bar(); if(!b) return;
+    var on = !!((typeof _chatBusy !== 'undefined' && _chatBusy) || streaming);
+    b.classList.toggle('busy', on);
+    b.classList.toggle('has-text', hasText());
+    var btn = $('aiChatSendBtn');
+    if(btn){ btn.disabled = false; btn.setAttribute('aria-label', on ? 'Detener' : 'Enviar'); }
+  }
+  window._pviaBusyUI = busyUI;
+  // Alto del campo: crece y encoge animado (tope 120 px, como antes).
+  window._pviaFit = function(el){
+    el = el || $('aiChatInput'); if(!el) return;
+    var prev = el.offsetHeight;
+    el.style.transition = 'none'; el.style.height = 'auto';
+    var next = Math.min(el.scrollHeight, 120);
+    el.style.overflowY = el.scrollHeight > 120 ? 'auto' : 'hidden';
+    if(reduced() || !prev || Math.abs(next - prev) < 2){ el.style.height = next + 'px'; busyUI(); return; }
+    el.style.height = prev + 'px';
+    void el.offsetHeight;
+    el.style.transition = 'height .22s ' + EASE;
+    el.style.height = next + 'px';
+    busyUI();
+  };
+  // El botón: enviar o, mientras responde, detener.
+  window.aiChatSendBtn = function(){
+    var b = bar();
+    if(b && b.classList.contains('busy')){ window._pviaStop(); return; }
+    aiChatSend();
+  };
+  window._pviaStop = function(){
+    haptic('tap');
+    if(streaming){ streaming.stop(); }
+    if(typeof _chatBusy !== 'undefined' && _chatBusy){
+      // La respuesta que ya va en camino se descarta al llegar (ver _aiChatSendInner).
+      window._pviaStoppedTurn = window._pviaTurn;
+      _chatBusy = false; _chatLastSent = 0;
+      aiChatSend._on = false; aiChatSend._n = (aiChatSend._n || 0) + 1;
+      var ty = $('aiChatTyping'); if(ty) ty.classList.remove('show');
+      layout();
+    }
+    busyUI();
+  };
+
+  // ── Pensando… ──
+  var thinkT = 0;
+  window._pviaThink = function(label){
+    var el = $('aiChatThink'); if(!el) return;
+    clearTimeout(thinkT);
+    el.classList.remove('on');
+    el.textContent = label || '';
+    if(label) thinkT = setTimeout(function(){ el.classList.add('on'); layout(); }, 1100);
+  };
+
+  // ── La respuesta, palabra por palabra ──
+  window._pviaStream = function(div){
+    var card = div && div.querySelector('.pvia-card');
+    if(!card || reduced()) return;
+    var words = [], nodes = [];
+    var walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT, null);
+    while(walker.nextNode()){
+      var n = walker.currentNode;
+      if(!n.nodeValue.trim()) continue;
+      if(n.parentNode.closest && n.parentNode.closest('.pvia-srcs, button')) continue;
+      nodes.push(n);
+    }
+    nodes.forEach(function(tn){
+      var frag = document.createDocumentFragment();
+      tn.nodeValue.split(/(\s+)/).forEach(function(p){
+        if(!p) return;
+        if(/^\s+$/.test(p)){ frag.appendChild(document.createTextNode(p)); return; }
+        var s = document.createElement('span'); s.className = 'pvia-w'; s.textContent = p;
+        frag.appendChild(s); words.push(s);
+      });
+      tn.parentNode.replaceChild(frag, tn);
+    });
+    var total = words.length;
+    if(!total) return;
+    if(streaming) streaming.stop();
+    div.classList.add('pvia-streaming');
+    var dur = Math.min(2600, Math.max(450, total * 20));
+    var shown = 0, t0 = 0, raf = 0, lastTick = 0, done = false;
+    function reveal(w){
+      w.classList.add('on');
+      var li = w.closest('li'); if(li) li.classList.add('pvia-li-on');
+    }
+    function unwrap(){
+      Array.prototype.forEach.call(card.querySelectorAll('.pvia-w'), function(w){
+        w.parentNode.replaceChild(document.createTextNode(w.textContent), w);
+      });
+      try { card.normalize(); } catch(_){}
+    }
+    function end(){
+      if(done) return; done = true;
+      cancelAnimationFrame(raf);
+      if(streaming === ctl) streaming = null;
+      div.classList.remove('pvia-streaming');
+      div.classList.add('pvia-done');
+      setTimeout(unwrap, 520);
+      layout(); busyUI();
+    }
+    function frame(now){
+      if(!t0) t0 = now;
+      var want = Math.min(total, Math.ceil(total * Math.min(1, (now - t0) / dur)));
+      for(; shown < want; shown++) reveal(words[shown]);
+      if(now - lastTick > 95 && shown < total){ lastTick = now; haptic('tick'); }
+      if(shown < total) raf = requestAnimationFrame(frame); else end();
+    }
+    var ctl = {
+      stop: function(){
+        // Como ChatGPT: lo escrito se queda; lo que faltaba no llega.
+        for(var i = shown; i < total; i++){ var w = words[i]; if(w.parentNode) w.parentNode.removeChild(w); }
+        Array.prototype.forEach.call(card.querySelectorAll('li'), function(li){ if(!li.textContent.trim()) li.remove(); });
+        end();
+      }
+    };
+    streaming = ctl;
+    busyUI();
+    raf = requestAnimationFrame(frame);
+  };
+
+  // ── Acciones bajo una respuesta: copiar ──
+  var ICON_COPY = '<svg class="cp" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="8.5" width="11" height="11" rx="2.6"/><path d="M15.5 8.5V6.6a2.1 2.1 0 0 0-2.1-2.1H6.6a2.1 2.1 0 0 0-2.1 2.1v6.8a2.1 2.1 0 0 0 2.1 2.1h1.9"/></svg>';
+  var ICON_OK = '<svg class="ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
+  window._pviaActs = function(div, text){
+    var body = div && div.querySelector('.pvia-body'); if(!body || body.querySelector('.pvia-acts')) return;
+    var row = document.createElement('div');
+    row.className = 'pvia-acts';
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'pvia-act'; b.setAttribute('aria-label', 'Copiar respuesta');
+    b.innerHTML = ICON_COPY + ICON_OK;
+    b.addEventListener('click', function(){
+      var plain = String(text || '').replace(/\*\*/g, '').replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '$1 ($2)');
+      var ok = function(){
+        haptic('tap');
+        b.classList.add('done');
+        clearTimeout(b._t); b._t = setTimeout(function(){ b.classList.remove('done'); }, 1600);
+      };
+      try {
+        if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(plain).then(ok, function(){});
+      } catch(_){}
+    });
+    row.appendChild(b);
+    body.appendChild(row);
+  };
+
+  // ── Enganches ──
+  function hook(){
+    var th = $('aiChatMessages'), inp = $('aiChatInput');
+    if(!th || th._pviaHooked) return;
+    th._pviaHooked = true;
+    th.addEventListener('scroll', away, { passive: true });
+    th.addEventListener('touchstart', stopTween, { passive: true });
+    th.addEventListener('wheel', stopTween, { passive: true });
+    if(inp) inp.addEventListener('input', busyUI);
+    window.addEventListener('resize', layout);
+    busyUI();
+  }
+  if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', hook); else hook();
 })();
 </script>
 <style id="pv-redesign-2026">
@@ -63926,8 +64313,8 @@ html body #tab-watchlist #wlCards .pwl-chg.fl { color:var(--pwl-slate); backgrou
    final es un elemento aparte, colocado en %. */
 html body #tab-watchlist #wlCards .pwl-sc { min-width:0; }
 html body #tab-watchlist #wlCards .pwl-spk { position:relative; display:block; width:150px; max-width:100%; height:38px; color:var(--pwl-slate); }
-html body #tab-watchlist #wlCards .pwl-spk.up { color:var(--pwl-green); }
-html body #tab-watchlist #wlCards .pwl-spk.dn { color:var(--pwl-red); }
+html body #tab-watchlist #wlCards .pwl-spk.up { color:#449782; }
+html body #tab-watchlist #wlCards .pwl-spk.dn { color:#DF484C; }
 html body #tab-watchlist #wlCards .pwl-spk svg { position:absolute; inset:0; display:block; width:100%; height:100%; overflow:visible; }
 html body #tab-watchlist #wlCards .pwl-spk path { fill:none; stroke:currentColor; stroke-width:2px; stroke-linecap:round; stroke-linejoin:round; }
 html body #tab-watchlist #wlCards .pwl-spk .pwl-pcl { stroke:var(--pwl-pcl); stroke-width:1px; stroke-dasharray:2 3; opacity:.55; }
@@ -68500,7 +68887,7 @@ html body #tab-watchlist #wlCards .pwl-ebtn:focus-visible { outline: 2px solid v
   function drawSpark(r, delay){
     var spk = q(r, '.pwl-spk');
     if (!spk || spk.getAttribute('data-st') !== 'ok' || !inView(r)) return false;
-    var t = P.T(), path = q(spk, 'path'), dot = q(spk, 'i'), pcl = q(spk, '.pwl-pcl');
+    var t = P.T(), path = q(spk, 'path'), dot = q(spk, 'i'), pcl = q(spk, '.pwl-pcl'), ar = q(spk, '.pwl-ar');
     if (!path) return false;
     delay = delay || 0;
     P.draw(path, { delay: delay, dur: t.slow });
@@ -68508,6 +68895,7 @@ html body #tab-watchlist #wlCards .pwl-ebtn:focus-visible { outline: 2px solid v
       var o = parseFloat(getComputedStyle(pcl).opacity);
       anim(pcl, [{ opacity: 0 }, { opacity: isFinite(o) ? o : .55 }], { duration: 240, delay: delay, easing: P.ease, fill: 'backwards' });
     }
+    if (ar) anim(ar, [{ opacity: 0 }, { opacity: 1 }], { duration: 300, delay: delay + Math.round(t.slow * .45), easing: P.ease, fill: 'backwards' });
     if (dot) anim(dot, [{ opacity: 0, transform: 'scale(.3)' }, { opacity: 1, transform: 'none' }],
                   { duration: 260, delay: delay + Math.round(t.slow * .8), easing: P.ease, fill: 'backwards' });
     return true;
