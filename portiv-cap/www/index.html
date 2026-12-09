@@ -9,7 +9,7 @@
 <!-- Sello de la versión web. SUBIRLO en cada deploy (AAAAMMDD-HHMM): al entrar, la web compara
      el suyo con el publicado (2 KB por Range, sin caché) y, si hay uno más nuevo, se recarga una
      vez. GitHub Pages sirve con max-age=600 y antes se veía la versión vieja hasta 10 min. -->
-<meta name="pv-build" content="20261208-2201">
+<meta name="pv-build" content="20261208-2202">
 <script>
 (function(){
   var h = location.hostname;
@@ -71681,6 +71681,249 @@ html body #pvIbkrWait > .as-card{ height:auto !important; max-height:min(820px, 
       } catch(e){}
     }).observe(card, { childList: true });
   }
+})();
+</script>
+<!-- ═══ MOVIMIENTO v9 · estilo App Store (8 dic 2026) ═════════════════════════════════════════
+     Del video de la App Store de iOS 26 que mandó Rafael, lo que Portiv aún no tenía:
+       1) Noticias: el lector se abre CRECIENDO desde la tarjeta tocada (como las tarjetas de
+          «Hoy») y al volver se encoge hasta ella. Sin tarjeta a la vista, crece desde el centro.
+       2) Presión con resorte: tarjetas, filas y botones se hunden al tocarlos y vuelven con un
+          pequeño rebote al soltar (o al empezar a hacer scroll).
+       3) Imágenes (logos, fotos de noticias): entran con un fundido al terminar de cargar.
+       4) Botón ocupado («Abriendo pago…», «Guardando…»): aparece un anillo que gira y el ancho
+          del botón cambia con animación, como «Obtener» → anillo.
+     Todo vigila o envuelve desde fuera: si algo falla, la app pinta lo mismo que sin el bloque.
+     Con movimiento reducido no se anima nada. ═══ -->
+<style id="pvAppStoreMotionCss">
+@keyframes pvasSpin { to { transform: rotate(360deg); } }
+@keyframes pvasSpinIn { from { opacity: 0; transform: scale(.4); } to { opacity: .9; transform: none; } }
+.pvas-spin {
+  display: inline-block; flex: none; width: .95em; height: .95em; margin-right: .5em; vertical-align: -.14em;
+  box-sizing: border-box; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent;
+  opacity: .9; animation: pvasSpinIn .28s var(--pvm-ease, cubic-bezier(.22,1,.36,1)) backwards, pvasSpin .75s linear infinite;
+}
+.pvas-shade { position: fixed; inset: 0; z-index: 499; background: rgba(6,14,28,.28); pointer-events: none; opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .pvas-spin { animation: none; } .pvas-shade { display: none; } }
+</style>
+<script id="pvAppStoreMotionJs">
+(function(){
+  'use strict';
+  var P = window.PVM;
+  if (!P || typeof MutationObserver !== 'function') return;
+  var EASE = 'cubic-bezier(.22,1,.36,1)';
+  var SPRING = 'cubic-bezier(.2,1.08,.32,1)';          // muelle con un pelo de rebote
+  function can(){ return !P.reduced() && typeof document.body.animate === 'function'; }
+  function now(){ try { return performance.now(); } catch(e){ return Date.now(); } }
+  function $(id){ return document.getElementById(id); }
+
+  /* ═══ 1) Lector de noticias: crece desde la tarjeta ═══════════════════════════════════════ */
+  var NM = $('newsModal');
+  var src = null, srcT = 0, opening = null, closing = false, shade = null;
+  function insetOf(el){
+    try {
+      if (!el || !el.isConnected || NM.contains(el)) return null;
+      var o = NM.getBoundingClientRect(), r = el.getBoundingClientRect();
+      if (r.width < 60 || r.height < 36 || r.bottom < o.top + 8 || r.top > o.bottom - 8) return null;
+      if (r.height > o.height * .8 && r.width > o.width * .8) return null;   // ya es casi toda la pantalla
+      var rad = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 14;
+      return 'inset(' + Math.max(0, r.top - o.top) + 'px ' + Math.max(0, o.right - r.right) + 'px ' +
+             Math.max(0, o.bottom - r.bottom) + 'px ' + Math.max(0, r.left - o.left) + 'px round ' + Math.max(rad, 12) + 'px)';
+    } catch(e){ return null; }
+  }
+  var FULL = 'inset(0px 0px 0px 0px round 0px)', MID = 'inset(9% 7% 9% 7% round 26px)';
+  function shadeTo(on, dur){
+    if (!shade) { shade = document.createElement('div'); shade.className = 'pvas-shade'; document.body.appendChild(shade); }
+    try {
+      if (shade._a) shade._a.cancel();
+      shade._a = shade.animate([{ opacity: on ? 0 : 1 }, { opacity: on ? 1 : 0 }], { duration: dur, easing: EASE, fill: 'forwards' });
+    } catch(e){}
+  }
+  function showSrc(){ if (src && src.style.visibility === 'hidden') src.style.visibility = ''; }
+  function expandIn(){
+    if (!can() || closing) return;
+    var from = (now() - srcT < 1200) ? insetOf(src) : null;
+    var lay = NM.querySelector('.nm-layout');
+    NM.style.transition = 'none';
+    try {
+      if (opening) opening.cancel();
+      opening = NM.animate(from
+          ? [{ clipPath: from }, { clipPath: FULL }]
+          : [{ clipPath: MID, opacity: 0 }, { clipPath: FULL, opacity: 1 }],
+        { duration: from ? 520 : 420, easing: from ? SPRING : EASE });
+      if (lay) lay.animate([{ transform: 'translateY(' + (from ? 18 : 10) + 'px) scale(.965)', transformOrigin: '50% 0', opacity: .35 },
+                            { transform: 'none', transformOrigin: '50% 0', opacity: 1 }],
+                           { duration: from ? 520 : 420, easing: EASE });
+      if (from) { src.style.visibility = 'hidden'; shadeTo(true, 380); }
+      var a = opening;
+      var end = function(){ if (opening === a) { opening = null; if (!closing) NM.style.transition = ''; } };
+      a.addEventListener('finish', end); a.addEventListener('cancel', end);
+    } catch(e){ NM.style.transition = ''; }
+  }
+  if (NM) {
+    document.addEventListener('pointerdown', function(e){
+      try {
+        var c = e.target && e.target.closest && e.target.closest('[onclick]');
+        if (c && !NM.contains(c)) { if (c !== src) showSrc(); src = c; srcT = now(); }
+      } catch(_){}
+    }, true);
+    var wasOpen = NM.classList.contains('open');
+    new MutationObserver(function(){
+      var isOpen = NM.classList.contains('open');
+      if (isOpen && !wasOpen) expandIn();
+      wasOpen = isOpen;
+    }).observe(NM, { attributes: true, attributeFilter: ['class'] });
+
+    var origClose = window.closeNewsModal;
+    if (typeof origClose === 'function') {
+      window.closeNewsModal = function(){
+        var self = this, args = arguments;
+        var finish = function(){
+          showSrc();
+          NM.style.transition = 'none';
+          origClose.apply(self, args);
+          void NM.offsetWidth;
+          requestAnimationFrame(function(){ NM.style.transition = ''; NM.style.overflow = ''; });
+        };
+        if (!can() || closing || !NM.classList.contains('open')) { if (!closing) { showSrc(); return origClose.apply(self, args); } return; }
+        closing = true;
+        try { if (opening) opening.cancel(); } catch(e){}
+        var to = insetOf(src);
+        NM.style.transition = 'none';
+        NM.style.overflow = 'hidden';
+        var lay = NM.querySelector('.nm-layout');
+        var dur = to ? 420 : 300, done = false;
+        try {
+          var a = NM.animate(to ? [{ clipPath: FULL }, { clipPath: to }]
+                                : [{ clipPath: FULL, opacity: 1 }, { clipPath: MID, opacity: 0 }],
+                             { duration: dur, easing: 'cubic-bezier(.32,.72,0,1)', fill: 'forwards' });
+          if (lay) lay.animate([{ transform: 'none', opacity: 1, transformOrigin: '50% 0' },
+                                { transform: 'scale(.94)', opacity: to ? .25 : 0, transformOrigin: '50% 0' }],
+                               { duration: dur, easing: 'cubic-bezier(.32,.72,0,1)', fill: 'forwards' });
+          if (to) shadeTo(false, dur);
+          var go = function(){
+            if (done) return; done = true;
+            finish();
+            try { a.cancel(); NM.getAnimations().forEach(function(x){ x.cancel(); }); if (lay) lay.getAnimations().forEach(function(x){ x.cancel(); }); } catch(e){}
+            closing = false;
+          };
+          a.addEventListener('finish', go);
+          setTimeout(go, dur + 200);
+        } catch(e){ closing = false; finish(); }
+      };
+    }
+  }
+
+  /* ═══ 2) Presión con resorte ══════════════════════════════════════════════════════════════ */
+  var PRESS = '[onclick], button, a[href], [role="button"], .sdrop-item, .search-modal-item';
+  var SKIP = 'input, select, textarea, #pvTabs, .bottom-nav, .bottom-tabs, .pvas-nopress, [contenteditable="true"]';
+  var cur = null;
+  function pressable(t){
+    if (!t || t.disabled || t.closest(SKIP)) return false;
+    var tag = t.tagName;
+    if (tag === 'TR' || tag === 'TD' || tag === 'TH' || tag === 'TBODY' || tag === 'TABLE' || tag === 'HTML' || tag === 'BODY') return false;
+    if (t.classList.contains('page') || t.id === 'newsModal') return false;
+    var cs = getComputedStyle(t);
+    if (cs.display === 'inline' || cs.display === 'contents' || cs.position === 'fixed') return false;
+    if (cs.transform && cs.transform !== 'none') return false;                 // ya se transforma solo
+    try { if (t.getAnimations().some(function(a){ return a.playState === 'running'; })) return false; } catch(e){}
+    var r = t.getBoundingClientRect();
+    if (r.width < 18 || r.height < 18 || r.height > innerHeight * .6 || r.width * r.height > innerWidth * innerHeight * .5) return false;
+    return r;
+  }
+  function release(){
+    var c = cur; cur = null;
+    if (!c) return;
+    var el = c.el, s = c.s;
+    try {
+      var held = c.a;
+      var a = el.animate([{ transform: 'scale(' + s + ')' }, { transform: 'scale(' + (1 + (1 - s) * .22).toFixed(4) + ')', offset: .55 }, { transform: 'none' }],
+                         { duration: 420, easing: EASE });
+      if (held) held.cancel();
+      el._pvasR = a;
+    } catch(e){ try { c.a.cancel(); } catch(_){} }
+  }
+  document.addEventListener('pointerdown', function(e){
+    try {
+      if (!can() || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      if (cur) release();
+      var t = e.target && e.target.closest && e.target.closest(PRESS);
+      var r = pressable(t);
+      if (!r) return;
+      var wide = P.wide(), small = r.height <= 52 && r.width <= 180;
+      var s = small ? (wide ? .95 : .92) : (wide ? .985 : .965);
+      t._pvasW = t.offsetWidth;
+      cur = { el: t, s: s, x: e.clientX, y: e.clientY,
+              a: t.animate([{ transform: 'none' }, { transform: 'scale(' + s + ')' }], { duration: 200, easing: EASE, fill: 'forwards' }) };
+    } catch(_){ cur = null; }
+  }, { capture: true, passive: true });
+  document.addEventListener('pointermove', function(e){
+    if (cur && (Math.abs(e.clientX - cur.x) > 10 || Math.abs(e.clientY - cur.y) > 10)) release();
+  }, { capture: true, passive: true });
+  ['pointerup', 'pointercancel', 'dragstart'].forEach(function(ev){ document.addEventListener(ev, release, { capture: true, passive: true }); });
+  window.addEventListener('scroll', release, { capture: true, passive: true });
+  window.addEventListener('blur', release);
+
+  /* ═══ 3) Imágenes que entran al cargar  ·  4) Botón ocupado ═══════════════════════════════ */
+  function watchImg(img){
+    if (img._pvas || (img.complete && img.naturalWidth)) return;
+    img._pvas = 1;
+    var t0 = now();
+    img.addEventListener('load', function(){
+      try {
+        if (!can() || now() - t0 < 40 || !img.getClientRects().length) return;
+        var op = getComputedStyle(img).opacity;
+        if (op === '0') return;
+        img.animate([{ opacity: 0 }, { opacity: op }], { duration: 280, easing: EASE });
+      } catch(e){}
+    }, { once: true });
+  }
+  function busyOn(b){
+    if (b.querySelector('.pvas-spin')) return;
+    var txt = (b.textContent || '').trim();
+    if (!/(…|\.\.\.)$/.test(txt) || b.getClientRects().length === 0) return;
+    var r = b.getBoundingClientRect();
+    if (r.height < 30 || r.height > 72) return;
+    var w0 = b._pvasW || 0;
+    b.insertAdjacentHTML('afterbegin', '<span class="pvas-spin" aria-hidden="true"></span>');
+    b._pvasBusy = 1;
+    b._pvasBW = b.offsetWidth;
+    widthFrom(b, w0);
+  }
+  function busyOff(b){
+    if (!b._pvasBusy) return;
+    b._pvasBusy = 0;
+    var w0 = b._pvasBW || 0;
+    var sp = b.querySelector('.pvas-spin'); if (sp) sp.remove();
+    widthFrom(b, w0);
+  }
+  function widthFrom(b, w0){
+    try {
+      if (!can() || !w0) return;
+      var w1 = b.offsetWidth;
+      // Un botón que ocupa todo el ancho de su caja (o una celda de rejilla) no cambia de ancho.
+      var pw = b.parentElement ? b.parentElement.clientWidth : 0;
+      if (Math.abs(w1 - w0) < 2 || (pw && Math.max(w0, w1) >= pw - 34)) return;
+      b.animate([{ width: w0 + 'px' }, { width: w1 + 'px' }], { duration: 300, easing: EASE });
+    } catch(e){}
+  }
+  // Ancho antes del cambio de texto: se apunta al tocar (arriba) y en cada mutación de texto.
+  new MutationObserver(function(recs){
+    try {
+      for (var i = 0; i < recs.length; i++) {
+        var r = recs[i], t = r.target;
+        if (r.type === 'attributes') {
+          if (t.tagName === 'BUTTON') { if (t.disabled) setTimeout(function(b){ return function(){ if (b.disabled) busyOn(b); }; }(t), 0); else busyOff(t); }
+          continue;
+        }
+        for (var j = 0; j < r.addedNodes.length; j++) {
+          var n = r.addedNodes[j];
+          if (n.nodeType !== 1) continue;
+          if (n.tagName === 'IMG') watchImg(n);
+          else if (n.firstElementChild) { var imgs = n.getElementsByTagName('img'); for (var k = 0; k < imgs.length && k < 80; k++) watchImg(imgs[k]); }
+        }
+      }
+    } catch(e){}
+  }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['disabled'] });
 })();
 </script>
 <!-- ═══ AJUSTES v2 (nov 2026): tarjetas agrupadas con el lenguaje de Resultados/Finanzas.
