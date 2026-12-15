@@ -9,7 +9,7 @@
 <!-- Sello de la versión web. SUBIRLO en cada deploy (AAAAMMDD-HHMM): al entrar, la web compara
      el suyo con el publicado (2 KB por Range, sin caché) y, si hay uno más nuevo, se recarga una
      vez. GitHub Pages sirve con max-age=600 y antes se veía la versión vieja hasta 10 min. -->
-<meta name="pv-build" content="20261215-1200">
+<meta name="pv-build" content="20261215-1930">
 <script>
 (function(){
   var h = location.hostname;
@@ -23796,6 +23796,114 @@ function _redrawActiveChart() {
   setPeriod(p, btn || undefined);
 }
 
+// ── Verificación de la gráfica tras cada sincronización con el bróker (15 dic 2026) ──────────
+// Rafael: «cada vez que se haga la actualización de datos con el bróker, verificar que la gráfica
+// tiene los montos y posiciones y que esté dibujada correctamente… lo más parecido al bróker».
+// Después de cada snaptrade-refresh / snaptrade-history se revisa lo PINTADO contra la fuente:
+//   1) serie sana: fechas ascendentes y únicas, valores finitos > 0, mismo largo que las etiquetas;
+//   2) el último punto = valor total en vivo (±1 %) cuando la curva termina en la última sesión;
+//   3) cada saldo del bróker dentro de la ventana está en la curva (±0.5 %). Un saldo de fin de
+//      semana cae en la sesión anterior y, si varios caen en la misma, manda el último (generate());
+//   4) posiciones: todas con cantidad y precio válidos, y el total > 0;
+//   5) sin picos aislados (>20 % fuera de ambos vecinos).
+// Si algo falla se repara UNA vez (se reaplica la serie del bróker guardada, se tira la foto en
+// caché de la gráfica y se repinta) y se vuelve a verificar. Resultado en window._PV_CHART_AUDIT.
+var _pvVerifT = null, _pvVerifEspera = 0;
+function _pvAgendarVerifGrafica(motivo){
+  try { clearTimeout(_pvVerifT); } catch(e){}
+  _pvVerifT = setTimeout(function(){ _pvVerificarGrafica(motivo, false); }, 3000);
+}
+function _pvAuditarGrafica(){
+  const fallos = [], info = {};
+  if (!perfChart || !perfChart.data || !perfChart.data.datasets[0]) return { ok:false, fallos:['sin gráfica'], info };
+  const per = (typeof activePeriod !== 'undefined' && activePeriod) ? activePeriod : '1M';
+  const vals = (perfChart.data.datasets[0].data || []).map(Number);
+  const labs = perfChart.data.labels || [];
+  const dates = Array.isArray(perfChart._pvDates) ? perfChart._pvDates : [];
+  info.periodo = per; info.puntos = vals.length;
+  // 1) serie sana
+  if (vals.length < 2) fallos.push('menos de 2 puntos');
+  if (labs.length !== vals.length) fallos.push('etiquetas ' + labs.length + ' ≠ valores ' + vals.length);
+  const malos = vals.filter(v => !isFinite(v) || v <= 0).length;
+  if (malos) fallos.push(malos + ' valores inválidos');
+  const diario = per !== '1D' && dates.length === vals.length && dates.every(d => /^\d{4}-\d{2}-\d{2}$/.test(d));
+  if (diario) for (let i = 1; i < dates.length; i++) if (!(dates[i] > dates[i-1])) { fallos.push('fechas fuera de orden en ' + dates[i]); break; }
+  // 4) posiciones y total
+  let total = 0;
+  try {
+    total = calcTotals().total;
+    const sinPrecio = (HOLDINGS || []).filter(h => { if (!h || !(+h.qty > 0)) return false; const c = calcH(h); return !isFinite(c.mktVal) || c.mktVal <= 0; });
+    info.posiciones = (HOLDINGS || []).length; info.total = total;
+    if (sinPrecio.length) fallos.push('posiciones sin precio: ' + sinPrecio.map(h => h.ticker).join(','));
+    if (!(total > 0)) fallos.push('total inválido');
+  } catch(e){ fallos.push('no se pudo calcular el total'); }
+  const hoy = (typeof _todayISO === 'function') ? _todayISO() : new Date().toISOString().slice(0, 10);
+  if (diario && vals.length >= 2) {
+    // 2) último punto = total en vivo (si la curva llega a la última sesión: ≤ 3 días naturales)
+    const ult = dates[dates.length - 1], dias = (Date.parse(hoy) - Date.parse(ult)) / 864e5;
+    if (total > 0 && dias <= 3) {
+      const dif = Math.abs(vals[vals.length - 1] - total) / total;
+      info.difUltimo = +(dif * 100).toFixed(2);
+      if (dif > 0.01) fallos.push('último punto ' + vals[vals.length - 1].toFixed(2) + ' ≠ total ' + total.toFixed(2));
+    }
+    // 3) saldos del bróker dentro de la ventana
+    if (window._BROKER_LIVE) {
+      let bs = null; try { bs = JSON.parse(localStorage.getItem('pv_broker_series') || 'null'); } catch(e){}
+      const pts = (bs && Array.isArray(bs.pts)) ? bs.pts.filter(p => p && /^\d{4}-\d{2}-\d{2}$/.test(String(p.date).slice(0,10)) && +p.value > 0)
+        .map(p => ({ date: String(p.date).slice(0, 10), value: +p.value })).sort((a, b) => a.date.localeCompare(b.date)) : [];
+      if (pts.length) info.ultimoSaldoBroker = pts[pts.length - 1].date;
+      const porIdx = {};
+      pts.forEach(p => {
+        if (p.date < dates[0]) return;
+        let k = -1; for (let i = dates.length - 1; i >= 0; i--) if (dates[i] <= p.date) { k = i; break; }
+        if (k >= 0) porIdx[k] = p;                      // el último saldo de esa sesión manda
+      });
+      let rev = 0, mal = [];
+      Object.keys(porIdx).forEach(k => {
+        k = +k; const p = porIdx[k];
+        if (k === dates.length - 1 && dates[k] >= hoy) return;   // hoy lo marca el total en vivo
+        rev++;
+        if (Math.abs(vals[k] - p.value) / p.value > 0.005) mal.push(p.date + ' bróker ' + p.value.toFixed(2) + ' vs ' + vals[k].toFixed(2));
+      });
+      info.saldosRevisados = rev;
+      if (mal.length) fallos.push(mal.length + ' saldos del bróker no cuadran: ' + mal.slice(0, 3).join('; '));
+    }
+  }
+  // 5) picos aislados
+  for (let i = 1; i < vals.length - 1; i++) {
+    const a = vals[i-1], b = vals[i], c = vals[i+1];
+    if (a > 0 && c > 0 && Math.abs(b / a - 1) > 0.2 && Math.abs(b / c - 1) > 0.2 && (b - a) * (b - c) > 0) { fallos.push('pico aislado en ' + (dates[i] || labs[i])); break; }
+  }
+  return { ok: !fallos.length, fallos, info };
+}
+function _pvVerificarGrafica(motivo, reparado){
+  try {
+    // Aún cargando el historial o sin gráfica → se espera (hasta ~1 min).
+    if (!perfChart || window._BROKER_HISTORY_PENDING || window._BROKER_APPLYING) {
+      if (_pvVerifEspera++ < 20) _pvVerifT = setTimeout(function(){ _pvVerificarGrafica(motivo, reparado); }, 3000);
+      return;
+    }
+    _pvVerifEspera = 0;
+    const r = _pvAuditarGrafica();
+    r.motivo = motivo; r.reparado = !!reparado; r.ts = new Date().toISOString();
+    window._PV_CHART_AUDIT = r;
+    if (r.ok) { try { console.info('[Portiv] gráfica verificada', r.info); } catch(e){} return; }
+    try { console.warn('[Portiv] gráfica con fallos', r.fallos, r.info); } catch(e){}
+    if (reparado) { try { _pvLogError('verificación de la gráfica', new Error(r.fallos.join(' | '))); } catch(e){} return; }
+    // Reparación (una sola vez): serie del bróker guardada → PERF_MASTER, sin la foto en caché.
+    try {
+      if (window._BROKER_LIVE) {
+        const bs = JSON.parse(localStorage.getItem('pv_broker_series') || 'null');
+        if (bs && Array.isArray(bs.pts) && bs.pts.length > 1 && typeof _applyValueChart === 'function') _applyValueChart(bs.pts);
+      }
+    } catch(e){}
+    try { localStorage.removeItem('pv_perf_snap_1M'); } catch(e){}
+    try { _redrawActiveChart(); } catch(e){}
+    _pvVerifT = setTimeout(function(){ _pvVerificarGrafica(motivo, true); }, 3000);
+  } catch(e){ try { _pvLogError('verificación de la gráfica', e); } catch(_){} }
+}
+window._pvVerificarGrafica = _pvVerificarGrafica;
+
 // ── Expansión intradía: convierte 1 valor diario en N puntos con micro-volatilidad ──
 // Mantiene los valores diarios reales como anclas (cada N pasos), inserta puntos
 // intermedios con ruido determinista para que la gráfica tenga más detalle y movimiento.
@@ -24705,9 +24813,10 @@ function initPerfChart() {
         // Tramos de pre-market / after-hours de la 1D en gris (deducidos de las etiquetas «HH:MM»).
         segment: { borderColor: _pvExtSegColor, backgroundColor: _pvExtSegFill },
         fill: 'origin',
-        tension: 0,                        // 8-dic: línea recta entre cierres, idéntica en todos los períodos
-        cubicInterpolationMode: 'default', // 8-dic: con tension 0 = rectas exactas entre cierres (antes 'monotone' curvaba)
-                                           // cierre y nunca sobrepasa a sus vecinos → redondea sin inventar picos
+        // 15-dic (Rafael: «que el dibujo sea smooth»): curva monotónica. Pasa EXACTO por cada
+        // cierre y nunca se sale del rango de sus vecinos → suave sin inventar máximos ni mínimos.
+        tension: 0.4,
+        cubicInterpolationMode: 'monotone',
         pointRadius: 0,
         pointHoverRadius: 0,
       }]
@@ -25587,8 +25696,8 @@ function setPeriodData(period, ds, updMode) {
   // mínimos que no ocurrieron. El grosor cede un pelo en series muy densas (1Y+) para que
   // la curva no se empaste consigo misma.
   const _n = ds.values.length;
-  perfChart.data.datasets[0].tension = 0;
-  perfChart.data.datasets[0].cubicInterpolationMode = 'default';
+  perfChart.data.datasets[0].tension = 0.4;                      // 15-dic: suave (monotónica, sin sobrepasos)
+  perfChart.data.datasets[0].cubicInterpolationMode = 'monotone';
   perfChart.data.datasets[0].borderWidth = _pvLineWidth(_n);
   // Para 1D: hover enganche cada punto horario (modo index).
   // Para otros períodos: modo dayIndex (salta etiquetas HH:MM intradía sintéticas).
@@ -55234,7 +55343,12 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
     }).then(function(j){
       if(j && j.connected && j.syncing) _render('syncing');
       else if(j && j.connected && !j.broken) _render('connected', { fromCache: j.fromCache, lastSync: j.lastSync });
-      if(j && j.connected && !j.syncing) snapHistory();
+      if(j && j.connected && !j.syncing){
+        snapHistory();
+        // 15-dic: tras cada actualización con el bróker se verifica la gráfica (montos, posiciones,
+        // dibujo). Si el historial llega después, su propio aviso reagenda la verificación.
+        try{ if(typeof _pvAgendarVerifGrafica==='function') _pvAgendarVerifGrafica('sync'); }catch(e){}
+      }
       // F4 — Los flujos van aparte del historial: uno dice cuánto VALE la cartera y el otro
       // cuánto de eso lo pusiste tú. Mismo disparador (conectado y ya sincronizado) porque
       // antes de eso el broker todavía no tiene movimientos que dar.
@@ -55382,6 +55496,8 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
         // llevan el cambio de hoy y parte de la pendiente es moneda, no mercado.
         try{ if(j.fxSpot && !j.partial) _perfNote('Parte de tu cartera está en otra moneda: el histórico se ha convertido al cambio de hoy, así que parte de la subida o bajada de esta curva es el tipo de cambio, no el mercado.'); }catch(e){}
         try{ if(window._pvChartLoading) window._pvChartLoading(false); }catch(e){}
+        // 15-dic: con la serie del bróker ya pintada, se verifica la gráfica contra ella.
+        try{ if(typeof _pvAgendarVerifGrafica==='function') _pvAgendarVerifGrafica('historial'); }catch(e){}
       } else if(j && (j.terminal || j.reason==='not_connected')){
         // F12 — Reintentar no puede cambiar nada. getAccountBalanceHistory es EXPERIMENTAL y
         // viene deshabilitado por defecto: activarlo exige escribirle a SnapTrade, no esperar.
