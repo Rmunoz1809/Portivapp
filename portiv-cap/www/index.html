@@ -9,7 +9,7 @@
 <!-- Sello de la versión web. SUBIRLO en cada deploy (AAAAMMDD-HHMM): al entrar, la web compara
      el suyo con el publicado (2 KB por Range, sin caché) y, si hay uno más nuevo, se recarga una
      vez. GitHub Pages sirve con max-age=600 y antes se veía la versión vieja hasta 10 min. -->
-<meta name="pv-build" content="20261208-2204">
+<meta name="pv-build" content="20261215-1200">
 <script>
 (function(){
   var h = location.hostname;
@@ -64323,6 +64323,23 @@ html.pv-ipad body.chat-active.pv-kb-open #pvTabs#pvTabs { display: flex !importa
   html body #tab-aianalyst #aiChatLockWrap .pvia-down, html body #tab-aianalyst #aiChatLockWrap .pvia-send,
   html body #tab-aianalyst #aiChatLockWrap .pvia-send svg, html body #tab-aianalyst #aiChatLockWrap .pvia-acts { transition: none; }
 }
+
+/* ── Respuesta en tarjeta (15 dic 2026, Rafael: «que el texto tenga un cuadro») ──
+   La respuesta deja de ir suelta sobre el fondo: tarjeta blanca con el borde y el radio de las
+   tarjetas de la app; la esquina de arriba a la izquierda más cerrada dice «responde Portiv IA»
+   (la burbuja navy del usuario, a la derecha, es su espejo). Entra desde arriba con la curva de
+   la app; las palabras se siguen escribiendo dentro. «Copiar» queda debajo, fuera del cuadro. */
+html body #tab-aianalyst #aiChatLockWrap .pvia-ai .pvia-card {
+  padding: 16px 18px; background: var(--pvia-card); border: 1px solid var(--pvia-line);
+  border-radius: 8px 22px 22px 22px; box-shadow: 0 4px 16px rgba(11,28,48,.05);
+  transform-origin: 0 0; animation: pviaCardIn .34s cubic-bezier(.22,1,.36,1) both;
+}
+@media (min-width: 900px) {
+  html:not(.pv-ipad) body #tab-aianalyst #aiChatLockWrap .pvia-ai .pvia-card { padding: 20px 24px; }
+}
+html body #tab-aianalyst #aiChatLockWrap .pvia-ai .pvia-acts { margin-left: 4px; }
+@keyframes pviaCardIn { from { opacity: 0; transform: translateY(6px) scale(.985); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { html body #tab-aianalyst #aiChatLockWrap .pvia-ai .pvia-card { animation: none; } }
 </style>
 <style id="pvSeguimientoCss">
 /* ═══ SEGUIMIENTO — rediseño aprobado de la pestaña (seguimiento.py) ═════════════════════════
@@ -71688,8 +71705,8 @@ html body #pvIbkrWait > .as-card{ height:auto !important; max-height:min(820px, 
 </script>
 <!-- ═══ MOVIMIENTO v9 · estilo App Store (8 dic 2026) ═════════════════════════════════════════
      Del video de la App Store de iOS 26 que mandó Rafael, lo que Portiv aún no tenía:
-       1) Noticias: el lector se abre CRECIENDO desde la tarjeta tocada (como las tarjetas de
-          «Hoy») y al volver se encoge hasta ella. Sin tarjeta a la vista, crece desde el centro.
+       1) Noticias (v10, 15 dic): el lector entra desde la derecha como pantalla nueva, con la
+          cabecera en cascada, y «Volver» lo devuelve a la derecha (ya no crece desde la tarjeta).
        2) Presión con resorte: tarjetas, filas y botones se hunden al tocarlos y vuelven con un
           pequeño rebote al soltar (o al empezar a hacer scroll).
        3) Imágenes (logos, fotos de noticias): entran con un fundido al terminar de cargar.
@@ -71719,60 +71736,54 @@ html body #pvIbkrWait > .as-card{ height:auto !important; max-height:min(820px, 
   function now(){ try { return performance.now(); } catch(e){ return Date.now(); } }
   function $(id){ return document.getElementById(id); }
 
-  /* ═══ 1) Lector de noticias: crece desde la tarjeta ═══════════════════════════════════════ */
+  /* ═══ 1) Lector de noticias: entra como una pantalla nueva (v10, 15 dic 2026) ═══════════════
+     Antes crecía desde la tarjeta con un recorte: dentro del recuadro se veía un trozo de la
+     cabecera navy que no se parecía a la tarjeta. Ahora es la navegación de iOS: el lector entra
+     desde la derecha sobre un velo que oscurece la lista, la cabecera (sello, titular, firma,
+     pastillas) se asienta en cascada, y «Volver» lo devuelve hacia la derecha. En pantallas
+     anchas (Mac, web) el recorrido es corto + fundido: un empujón de borde a borde pesa ahí. */
   var NM = $('newsModal');
-  var src = null, srcT = 0, opening = null, closing = false, shade = null;
-  function insetOf(el){
-    try {
-      if (!el || !el.isConnected || NM.contains(el)) return null;
-      var o = NM.getBoundingClientRect(), r = el.getBoundingClientRect();
-      if (r.width < 60 || r.height < 36 || r.bottom < o.top + 8 || r.top > o.bottom - 8) return null;
-      if (r.height > o.height * .8 && r.width > o.width * .8) return null;   // ya es casi toda la pantalla
-      var rad = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 14;
-      return 'inset(' + Math.max(0, r.top - o.top) + 'px ' + Math.max(0, o.right - r.right) + 'px ' +
-             Math.max(0, o.bottom - r.bottom) + 'px ' + Math.max(0, r.left - o.left) + 'px round ' + Math.max(rad, 12) + 'px)';
-    } catch(e){ return null; }
-  }
-  var FULL = 'inset(0px 0px 0px 0px round 0px)', MID = 'inset(9% 7% 9% 7% round 26px)';
-  function shadeTo(on, dur){
+  var opening = null, closing = false, shade = null;
+  var PUSH = 'cubic-bezier(.32,.72,0,1)';              // curva de navegación de iOS
+  function wide(){ return innerWidth >= 900; }
+  function shadeTo(on, dur, ease){
     if (!shade) { shade = document.createElement('div'); shade.className = 'pvas-shade'; document.body.appendChild(shade); }
     try {
       if (shade._a) shade._a.cancel();
-      shade._a = shade.animate([{ opacity: on ? 0 : 1 }, { opacity: on ? 1 : 0 }], { duration: dur, easing: EASE, fill: 'forwards' });
+      shade._a = shade.animate([{ opacity: on ? 0 : 1 }, { opacity: on ? 1 : 0 }], { duration: dur, easing: ease || EASE, fill: 'forwards' });
     } catch(e){}
   }
-  function showSrc(){ if (src && src.style.visibility === 'hidden') src.style.visibility = ''; }
-  function expandIn(){
+  function heroBits(){
+    return ['.nm-breadcrumb', '#nmSentBadge', '#nmHeadline', '#nmByline', '#nmSignals'].map(function(s){ return NM.querySelector(s); })
+      .filter(function(el){ return el && el.offsetParent !== null; });
+  }
+  function slideIn(){
     if (!can() || closing) return;
-    var from = (now() - srcT < 1200) ? insetOf(src) : null;
-    var lay = NM.querySelector('.nm-layout');
+    var w = wide(), dur = w ? 360 : 460;
     NM.style.transition = 'none';
+    NM.style.opacity = '1';
     try {
       if (opening) opening.cancel();
-      opening = NM.animate(from
-          ? [{ clipPath: from }, { clipPath: FULL }]
-          : [{ clipPath: MID, opacity: 0 }, { clipPath: FULL, opacity: 1 }],
-        { duration: from ? 520 : 420, easing: from ? SPRING : EASE });
-      if (lay) lay.animate([{ transform: 'translateY(' + (from ? 18 : 10) + 'px) scale(.965)', transformOrigin: '50% 0', opacity: .35 },
-                            { transform: 'none', transformOrigin: '50% 0', opacity: 1 }],
-                           { duration: from ? 520 : 420, easing: EASE });
-      if (from) { src.style.visibility = 'hidden'; shadeTo(true, 380); }
+      opening = NM.animate(w
+          ? [{ transform: 'translateX(40px)', opacity: 0 }, { transform: 'none', opacity: 1 }]
+          : [{ transform: 'translateX(100%)', boxShadow: '-12px 0 32px rgba(6,14,28,0)' },
+             { transform: 'none', boxShadow: '-12px 0 32px rgba(6,14,28,.18)' }],
+        { duration: dur, easing: w ? EASE : PUSH });
+      shadeTo(true, dur, PUSH);
+      heroBits().forEach(function(el, i){
+        el.animate([{ transform: 'translateY(10px)', opacity: 0 }, { transform: 'none', opacity: 1 }],
+                   { duration: 320, delay: (w ? 60 : 170) + i * 45, easing: EASE, fill: 'backwards' });
+      });
       var a = opening;
-      var end = function(){ if (opening === a) { opening = null; if (!closing) NM.style.transition = ''; } };
+      var end = function(){ if (opening === a) { opening = null; if (!closing) { NM.style.transition = ''; NM.style.opacity = ''; } } };
       a.addEventListener('finish', end); a.addEventListener('cancel', end);
-    } catch(e){ NM.style.transition = ''; }
+    } catch(e){ NM.style.transition = ''; NM.style.opacity = ''; }
   }
   if (NM) {
-    document.addEventListener('pointerdown', function(e){
-      try {
-        var c = e.target && e.target.closest && e.target.closest('[onclick]');
-        if (c && !NM.contains(c)) { if (c !== src) showSrc(); src = c; srcT = now(); }
-      } catch(_){}
-    }, true);
     var wasOpen = NM.classList.contains('open');
     new MutationObserver(function(){
       var isOpen = NM.classList.contains('open');
-      if (isOpen && !wasOpen) expandIn();
+      if (isOpen && !wasOpen) slideIn();
       wasOpen = isOpen;
     }).observe(NM, { attributes: true, attributeFilter: ['class'] });
 
@@ -71780,38 +71791,31 @@ html body #pvIbkrWait > .as-card{ height:auto !important; max-height:min(820px, 
     if (typeof origClose === 'function') {
       window.closeNewsModal = function(){
         var self = this, args = arguments;
-        var finish = function(){
-          showSrc();
-          NM.style.transition = 'none';
-          origClose.apply(self, args);
-          void NM.offsetWidth;
-          requestAnimationFrame(function(){ NM.style.transition = ''; NM.style.overflow = ''; });
-        };
-        if (!can() || closing || !NM.classList.contains('open')) { if (!closing) { showSrc(); return origClose.apply(self, args); } return; }
+        if (closing) return;
+        if (!can() || !NM.classList.contains('open')) return origClose.apply(self, args);
         closing = true;
         try { if (opening) opening.cancel(); } catch(e){}
-        var to = insetOf(src);
+        var w = wide(), dur = w ? 260 : 340, done = false;
         NM.style.transition = 'none';
-        NM.style.overflow = 'hidden';
-        var lay = NM.querySelector('.nm-layout');
-        var dur = to ? 420 : 300, done = false;
+        NM.style.opacity = '1';
         try {
-          var a = NM.animate(to ? [{ clipPath: FULL }, { clipPath: to }]
-                                : [{ clipPath: FULL, opacity: 1 }, { clipPath: MID, opacity: 0 }],
-                             { duration: dur, easing: 'cubic-bezier(.32,.72,0,1)', fill: 'forwards' });
-          if (lay) lay.animate([{ transform: 'none', opacity: 1, transformOrigin: '50% 0' },
-                                { transform: 'scale(.94)', opacity: to ? .25 : 0, transformOrigin: '50% 0' }],
-                               { duration: dur, easing: 'cubic-bezier(.32,.72,0,1)', fill: 'forwards' });
-          if (to) shadeTo(false, dur);
+          var a = NM.animate(w
+              ? [{ transform: 'none', opacity: 1 }, { transform: 'translateX(40px)', opacity: 0 }]
+              : [{ transform: 'none', boxShadow: '-12px 0 32px rgba(6,14,28,.18)' },
+                 { transform: 'translateX(100%)', boxShadow: '-12px 0 32px rgba(6,14,28,0)' }],
+            { duration: dur, easing: PUSH, fill: 'forwards' });
+          shadeTo(false, dur, PUSH);
           var go = function(){
             if (done) return; done = true;
-            finish();
-            try { a.cancel(); NM.getAnimations().forEach(function(x){ x.cancel(); }); if (lay) lay.getAnimations().forEach(function(x){ x.cancel(); }); } catch(e){}
+            origClose.apply(self, args);
+            void NM.offsetWidth;
+            try { a.cancel(); } catch(e){}
+            requestAnimationFrame(function(){ NM.style.transition = ''; NM.style.opacity = ''; });
             closing = false;
           };
           a.addEventListener('finish', go);
           setTimeout(go, dur + 200);
-        } catch(e){ closing = false; finish(); }
+        } catch(e){ closing = false; NM.style.transition = ''; NM.style.opacity = ''; origClose.apply(self, args); }
       };
     }
   }
