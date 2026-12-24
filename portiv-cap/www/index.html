@@ -9,7 +9,7 @@
 <!-- Sello de la versión web. SUBIRLO en cada deploy (AAAAMMDD-HHMM): al entrar, la web compara
      el suyo con el publicado (2 KB por Range, sin caché) y, si hay uno más nuevo, se recarga una
      vez. GitHub Pages sirve con max-age=600 y antes se veía la versión vieja hasta 10 min. -->
-<meta name="pv-build" content="20261215-1930">
+<meta name="pv-build" content="20261224-1517">
 <script>
 (function(){
   var h = location.hostname;
@@ -4555,6 +4555,8 @@ body.dark-theme .pv-nt { background: rgba(255,255,255,.08); color: #e6ebf2; }
               <button class="period-btn" data-period="ALL" onclick="setPeriod('ALL',this)">Todo</button>
             </div></div>
           </div>
+          <!-- Rendimiento y dinero aportado, por separado (_pvFlujoFila). -->
+          <div class="pvfl-row" id="pvFlRow" hidden></div>
           <div class="perf-chart-wrap">
             <canvas id="perfChart"></canvas>
           </div>
@@ -22088,13 +22090,16 @@ const PORTIV_CHART = {
         if(_bLast && (!_lo || _bLast>=_lo)) _lo=_bLast;
         // Re-ancla: k = valor_broker / valor_app en la fecha COMÚN más reciente (banda sana 0.5–2).
         var _k=1, _common=localPts.filter(p=>p&&_bByDate[p.date]!=null && p.value>0).sort((a,b)=>a.date.localeCompare(b.date));
-        if(_common.length){ var _c=_common[_common.length-1], _kk=_bByDate[_c.date]/_c.value; if(isFinite(_kk)&&_kk>0.5&&_kk<2)_k=_kk; }
+        if(_common.length){ var _c=_common[_common.length-1], _kk=_bByDate[_c.date]/_c.value; if(isFinite(_kk)&&_kk>0.97&&_kk<1.03)_k=_kk; }   // más que eso es dinero que entró entre las dos lecturas, no otra base
+        var _cs=[]; try{ if(PORTIV_REF.ready()) _cs=PORTIV_COMP.validas(); }catch(e){}
         localPts.forEach(p=>{
           if(!p||!p.date||!isFinite(p.value)||p.value<=0) return;
           if(_lo && p.date<_lo) return;      // no antes del 1er dato real del broker
           if(p.date>today) return;
           if(byDate[p.date]) return;         // no pisar el ancla autoritativa del broker
-          byDate[p.date]={date:p.date,value:+(p.value*_k).toFixed(2),label:fmtDate(p.date)};
+          // Con la cartera de ese día grabada, su cierre exacto en vez de la lectura a media sesión.
+          var _vc=null; if(p.date<today){ for(var _ci=_cs.length-1;_ci>=0;_ci--) if(_cs[_ci].date<=p.date){ _vc=PORTIV_COMP.valueAt(_cs[_ci],p.date); break; } }
+          byDate[p.date]={date:p.date,value:+(_vc>0?_vc:p.value*_k).toFixed(2),label:fmtDate(p.date)};
         });
       })();
     } else if(window._BROKER_HIST_NONE){
@@ -22113,6 +22118,11 @@ const PORTIV_CHART = {
       const _extHasta=(PERF_MASTER&&PERF_MASTER.src==='ext'&&masterDates.length)?masterDates[masterDates.length-1]:null;
       try{ merged=_pvSerieCierres(merged, today, _fromWin, _extHasta); }catch(e){}
     }
+    // Ventana sin un solo dato dentro (1W con la app sin abrir en la semana): el total en vivo es su
+    // último punto y el inicio sale del saldo anterior llevado hasta ese día con cierres reales.
+    if(!merged.length && _fromWin && _fromWin<today && window._BROKER_LIVE){
+      try{ const _t=+calcTotals().total.toFixed(2); if(_t>0) merged=[{date:today,value:_t,label:fmtDate(today)}]; }catch(e){}
+    }
     // Inicio de ventana tomado de la serie larga (ver abajo): se recorta al final, tras el relleno.
     let _preF=null;
     // ── ANCLA DE INICIO DE VENTANA (BROKER PRO) ── El % de un período de un broker profesional =
@@ -22129,6 +22139,11 @@ const PORTIV_CHART = {
       // primer punto ~15% por debajo y la línea arrancaba con un salto (5-nov).
       const _src={};
       brokerPts.forEach(p=>{ if(p&&p.date&&isFinite(p.value)) _src[p.date]={date:p.date,value:p.value}; });
+      // Después del último saldo sí valen las lecturas de la app: sin ellas, el tramo que abre la
+      // ventana saltaba desde ese saldo (semanas atrás) y se perdía el depósito que hubo en medio.
+      { const _ub=Object.keys(_src).sort().pop()||''; let _cs=[]; try{ if(PORTIV_REF.ready()) _cs=PORTIV_COMP.validas(); }catch(e){}
+        this.loadDaily().forEach(p=>{ if(!(p&&p.date>_ub&&p.date<=_fromWin&&p.value>0)) return;
+          const _e=_cs.filter(c=>c.date<=p.date).pop(), _v=_e&&PORTIV_COMP.valueAt(_e,p.date); _src[p.date]={date:p.date,value:_v>0?+_v.toFixed(2):p.value}; }); }
       const _arr=Object.values(_src).sort((a,b)=>a.date.localeCompare(b.date));
       if(_arr.length && _arr[0].date <= _fromWin){   // necesita un punto ≤ inicio para interpolar
         let _bef=null,_aft=null;
@@ -22317,7 +22332,10 @@ const PORTIV_CHART = {
     }
     // Sólo cuenta lo que movió el MERCADO: aportaciones, retiros y saltos del historial del
     // broker no son rendimiento (ver _pvSoloMercado).
-    try{ if(typeof _pvSoloMercado==='function') _pvSoloMercado(merged, today); }catch(e){}
+    // Con bróker conectado manda su saldo: la línea no se toca y lo que entró o salió se marca en
+    // su día y se descuenta del rendimiento (ver PORTIV_FLOW).
+    const _conFlujos=_pvFlujosActivos();
+    try{ if(_conFlujos) PORTIV_FLOW.repartir(merged, today); else _pvSoloMercado(merged, today); }catch(e){}
     // Días hábiles SIN dato (el broker manda un saldo cada ~2 días y la app sólo graba si la
     // abres): en vez de una recta, cierres reales de tus posiciones. Cada hueco a→b se rellena con
     // a × (mercado del día / mercado de a), con un factor que reparte geométricamente la pequeña
@@ -22352,6 +22370,9 @@ const PORTIV_CHART = {
     const first=vals[0]||0, last2=vals[vals.length-1]||0;
     let change=+(last2-first).toFixed(2);
     let changePct=+(first>0?(last2-first)/first*100:0).toFixed(2);
+    const flujos=[];
+    if(_conFlujos) merged.forEach((p,i)=>{ if(i&&p._fl) p._fl.forEach(f=>flujos.push({i,a:f.a,src:f.src})); });
+    if(flujos.length){ const _r=PORTIV_FLOW.retorno(vals,flujos,dates); change=_r.change; changePct=_r.changePct; }
     // El % ETIQUETADO por el broker (extraído de cada botón 1M/3M/6M…) MANDA sobre el
     // cálculo de la serie: PERF_MASTER puede no abarcar todo el rango (p.ej. solo 3M de
     // historial), lo que haría que 3M y ALL salieran idénticos. Si el broker dio el % de
@@ -22390,7 +22411,7 @@ const PORTIV_CHART = {
         }
       }
     }
-    const _raw={labels:lbls,dates,values:vals,change,changePct,since:lbls[0]||'',_desdeInicio};
+    const _raw={labels:lbls,dates,values:vals,change,changePct,since:lbls[0]||'',_desdeInicio,flujos};
     // SIN MOVIMIENTO INVENTADO: se dibujan los cierres REALES conectados por líneas rectas
     // (interpolación lineal — el dataset usa tension:0). Se RETIRÓ el puente browniano determinista
     // (_densifyDaily): NUNCA se inventa micro-movimiento entre cierres que el broker (o la
@@ -23181,17 +23202,18 @@ const PORTIV_COMP = {
       const k = this._clave(T); if (!k) return;
       const arr = this.load(), last = arr[arr.length - 1];
       if (last && last.k === k) return;
-      const h = {}; let c = (T.cash || 0) + (T.mm || 0);
+      const h = {}, x0 = {}; let c = (T.cash || 0) + (T.mm || 0);
       for (const x of HOLDINGS) {
         if (!x || !x.ticker || !(+x.qty > 0)) continue;
         const tk = String(x.ticker).toUpperCase(), v = +calcH(x).mktVal || 0;
         // Sin cierres posibles (sin precio en vivo, otra moneda, símbolo que Alpaca no sirve): fijo.
-        if (x.noLive || PORTIV_REF._fx(x) || !(+x.price > 0) || !_pvAlpacaOk(tk)) { c += v; continue; }
+        if (x.noLive || PORTIV_REF._fx(x) || !(+x.price > 0) || !_pvAlpacaOk(tk)) { c += v; x0[tk] = [+x.qty, +(v / x.qty).toFixed(6)]; continue; }
         if (h[tk]) h[tk][0] += +x.qty; else h[tk] = [+x.qty, +x.price];
       }
       Object.keys(h).forEach(t => { h[t] = [+h[t][0].toFixed(6), +(+h[t][1]).toFixed(4)]; });
       const date = this._efectiva();
       const e = { date, value: +(+T.total).toFixed(2), s: PORTIV_CHART._closeDay(), h, c: +c.toFixed(2), k };
+      if (Object.keys(x0).length) e.x = x0;   // dentro de c, pero su precio también se mueve (PORTIV_FLOW)
       if (last && last.date >= date) {
         if (arr.length === 1 && last.date === date) {
           // La primera cartera grabada es la que había en el cierre anterior: se queda para ese día.
@@ -23290,9 +23312,13 @@ function _pvSerieCierres(pts, today, fromWin, desde){
   }
   if (dias.length - i0 < 2) return pts;
   // Encadenado hacia atrás desde el último cierre (valor exacto de la cartera de ese día).
+  // Con bróker conectado no se encadena: cada día vale lo que valía de verdad y el dinero nuevo es un
+  // escalón que PORTIV_FLOW separa del rendimiento.
+  const _real = _pvFlujosActivos();
   const val = new Array(dias.length);
   val[dias.length - 1] = v[dias.length - 1];
   for (let i = dias.length - 2; i >= i0; i--) {
+    if (_real) { val[i] = v[i]; continue; }
     let m1 = v[i + 1];
     if (ref[i] !== ref[i + 1]) { const x = valCon(ref[i], dias[i + 1]); if (x > 0) m1 = x; }
     val[i] = val[i + 1] * v[i] / m1;
@@ -23304,6 +23330,187 @@ function _pvSerieCierres(pts, today, fromWin, desde){
   for (let i = i0; i < dias.length; i++) out.push({ date: dias[i], value: +val[i].toFixed(2), label: lbl(dias[i]), _mk: true });
   pts.forEach(p => { if (p && p.date && p.date >= today) out.push(p); });   // la lectura de hoy (la pisa el total en vivo)
   return out;
+}
+
+// ══════════════════════════════════════════════════════════
+//  PORTIV_FLOW — DINERO QUE ENTRA Y SALE ≠ RENDIMIENTO (24-dic, bróker conectado)
+//  Rafael: «metí dinero en mi bróker y la gráfica de hace 4 meses me sale que yo tenía ese monto
+//  hace 4 meses». Pasaba porque _pvSoloMercado borraba el salto del depósito y rehacía TODO el
+//  pasado hacia atrás desde el total de hoy. Aquí hay dos cuentas separadas:
+//   · VALOR (la línea): pasa por cada saldo del bróker, nunca se reescala; un depósito es un
+//     escalón en su día. Es la curva que enseña el bróker.
+//   · RENDIMIENTO (la pastilla): valor final − valor inicial − lo que metiste + lo que sacaste.
+//     El % divide entre el capital medio de verdad invertido (Dietz modificado), así que ingresar
+//     dinero no lo sube ni lo baja y siempre lleva el mismo signo que los dólares.
+//  De dónde sale cada movimiento, por orden de confianza:
+//   1) 'broker'   CONTRIBUTION/WITHDRAWAL de snaptrade-activities, con su fecha;
+//   2) 'cartera'  cambio de acciones+efectivo entre dos fotos de PORTIV_COMP, a los mismos precios
+//                 (comprar con tu efectivo da 0; con dinero nuevo da el depósito);
+//   3) 'estimado' salto del saldo que el mercado no explica, sólo si el bróker no informa: con «≈».
+// ══════════════════════════════════════════════════════════
+const PORTIV_FLOW = {
+  _LS: 'pv_broker_flows', _GRACIA: 3,
+  _uid(){ try { return String(window.__pvUserId || ''); } catch(e){ return ''; } },
+  _mas(iso, n){ const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); },
+  _dias(a, b){ return Math.round((new Date(b + 'T12:00:00Z') - new Date(a + 'T12:00:00Z')) / 86400000); },
+  // Respuesta de snaptrade-activities → movimientos por día. Un servidor anterior no manda `flows`.
+  guardar(j){
+    try {
+      if (!j || !Array.isArray(j.flows)) return false;
+      const ccy = String(window._SNAP_CCY || 'USD').toUpperCase();
+      // «Completo» = se leyeron todas las cuentas y todo está en la moneda de la gráfica. Si no, lo
+      // que el bróker calla se puede deducir; si sí, lo que no está en la lista no fue un depósito.
+      const ok = !j.partial && !j.truncated && !(j.accountsNoTxSupport || []).length && !j.unusable && !j.undated
+        && !(j.unknownTypes && Object.keys(j.unknownTypes).length) && j.flows.every(f => f.ccy === ccy);
+      const f = j.flows.filter(x => x && x.ccy === ccy && /^\d{4}-\d{2}-\d{2}$/.test(x.date) && isFinite(x.amount) && Math.abs(x.amount) >= 0.01)
+        .map(x => ({ d: x.date, a: +(+x.amount).toFixed(2) }));
+      localStorage.setItem(this._LS, JSON.stringify({ u: this._uid(), at: String(j.updatedAt || '').slice(0, 10), ok, f,
+        t: Array.isArray(j.transferDays) ? j.transferDays : [] }));
+      return true;
+    } catch(e){ return false; }
+  },
+  _broker(){
+    try {
+      const o = JSON.parse(localStorage.getItem(this._LS) || 'null');
+      if (!o || !Array.isArray(o.f) || (o.u && this._uid() && o.u !== this._uid())) return null;
+      // Los movimientos llegan con retraso: los últimos días aún no se dan por cubiertos.
+      return { ok: !!o.ok, f: o.f, t: o.t || [], hasta: /^\d{4}-/.test(o.at) ? this._mas(o.at, -this._GRACIA) : '' };
+    } catch(e){ return null; }
+  },
+  // Dinero nuevo entre dos carteras: lo que vale la nueva − lo que valdría la anterior a los MISMOS
+  // precios. El deslizamiento de las compraventas (precio de la orden ≠ precio al verla) no pasa el umbral.
+  _entre(a, b){
+    const px = {}; let nuevo = (+b.c || 0) - this._fijo(b), viejo = (+a.c || 0) - this._fijo(a), rot = 0;
+    const H = Object.assign({}, b.h, b.x || {}), G = Object.assign({}, a.h, a.x || {});
+    Object.keys(H).forEach(t => { px[t] = +H[t][1]; });
+    Object.keys(G).forEach(t => { if (!(px[t] > 0)) px[t] = (a.h[t] && PORTIV_REF._cierre(t, b.s || b.date)) || +G[t][1]; });
+    Object.keys(px).forEach(t => {
+      const q1 = H[t] ? +H[t][0] : 0; let q0 = G[t] ? +G[t][0] : 0;
+      // Split: las acciones se multiplican por lo mismo que se divide el precio. No es dinero.
+      if (q0 > 0 && q1 > 0) { const r = q1 / q0, rp = +G[t][1] / px[t]; if ((r >= 1.4 || r <= 0.7) && Math.abs(r / rp - 1) < 0.12) q0 = q1; }
+      nuevo += q1 * px[t]; viejo += q0 * px[t]; rot += Math.abs(q1 - q0) * px[t];
+    });
+    return { a: nuevo - viejo, umbral: Math.max(20, 0.004 * Math.max(nuevo, viejo), 0.06 * rot) };
+  },
+  _fijo(e){ let s = 0; for (const t in (e.x || {})) s += +e.x[t][0] * +e.x[t][1]; return s; },
+  // Movimientos conocidos (sin estimar), ordenados: [{d, a, src}].
+  lista(){
+    const br = this._broker(), out = br ? br.f.map(f => ({ d: f.d, a: f.a, src: 'broker' })) : [];
+    let ca = [];
+    try {
+      const C = PORTIV_COMP.load(), usado = new Set();
+      for (let i = 1; i < C.length; i++) {
+        const x = this._entre(C[i - 1], C[i]);
+        // Lo que el bróker ya informó entre las dos fotos no se cuenta otra vez.
+        let ya = 0;
+        out.forEach((f, k) => { if (f.src === 'broker' && !usado.has(k) && f.d > this._mas(C[i - 1].date, -4) && f.d <= C[i].date
+          && Math.sign(f.a) === Math.sign(x.a) && Math.abs(ya + f.a) <= Math.abs(x.a) + x.umbral) { ya += f.a; usado.add(k); } });
+        const r = x.a - ya;
+        if (Math.abs(r) > x.umbral && !(br && br.ok && C[i].date <= br.hasta)) ca.push({ d: C[i].date, a: +r.toFixed(2), src: 'cartera' });
+      }
+    } catch(e){}
+    // Efectivo de una venta que tarda en asentarse: sale un día y vuelve al otro. No es dinero nuevo.
+    for (let i = 1; i < ca.length; i++) {
+      const p = ca[i - 1], q = ca[i];
+      if (p && q && p.a * q.a < 0 && this._dias(p.d, q.d) <= 4 && Math.abs(p.a + q.a) <= 0.1 * Math.abs(p.a)) { ca[i - 1] = ca[i] = null; }
+    }
+    return out.concat(ca.filter(Boolean)).sort((x, y) => x.d.localeCompare(y.d));
+  },
+  // Valor a precios de cada fecha de la cartera que tenías en `desde` (la grabada entonces; antes de
+  // la primera grabada, ésa, que es la más cercana). Todas las fechas con la MISMA cartera: así el
+  // pasado no cambia porque hoy tengas más efectivo o acciones nuevas. null si falta algún cierre.
+  _valores(desde, fechas, today, B, comps){
+    let e = comps[0] || null; for (const c of comps) { if (c.date <= desde) e = c; else break; }
+    if (e) {
+      const v = fechas.map(iso => {
+        if (iso < today) return PORTIV_COMP.valueAt(e, iso);
+        let s = +e.c || 0;
+        for (const t in e.h) { const h = HOLDINGS.find(x => x && String(x.ticker).toUpperCase() === t && +x.price > 0); if (!h) return null; s += e.h[t][0] * h.price; }
+        return s;
+      });
+      if (v.every(x => x > 0)) return v;
+    }
+    const v = fechas.map(iso => B ? PORTIV_REF.valueAt(iso, today, B) : null);
+    return v.every(x => x > 0) ? v : null;
+  },
+  _mercado(a, b, today, B, comps){ const v = this._valores(a, [a, b], today, B, comps); return v ? v[1] / v[0] : null; },
+  // Reparte los movimientos en la serie: cada punto recibe `_fl` = los que entraron desde el anterior.
+  // No cambia ni un valor. La fecha del bróker puede ir uno o dos días antes o después de que el
+  // dinero se vea en el saldo: el movimiento va al tramo vecino donde de verdad está el salto.
+  repartir(pts, today){
+    if (!Array.isArray(pts) || pts.length < 2) return pts;
+    let B = null, comps = [];
+    try { PORTIV_REF.ensure(); if (PORTIV_REF.ready()) { B = PORTIV_REF.base(); if (!(B.fija <= 0.5)) B = null; comps = PORTIV_COMP.validas(); } } catch(e){}
+    const n = pts.length, res = [null];
+    for (let i = 1; i < n; i++) {
+      const m = B ? this._mercado(pts[i-1].date, pts[i].date, today, B, comps) : null;
+      res.push(m > 0 ? pts[i].value - pts[i-1].value * m : null);
+      delete pts[i]._fl;
+    }
+    const poner = (i, f) => { (pts[i]._fl = pts[i]._fl || []).push(f); if (res[i] != null) res[i] -= f.a; };
+    this.lista().forEach(f => {
+      let i = pts.findIndex((p, k) => k > 0 && f.d > pts[k-1].date && f.d <= p.date);
+      const cerca = [];
+      for (let k = 1; k < n; k++) if (res[k] != null && k !== i && f.d > this._mas(pts[k-1].date, -5) && f.d <= this._mas(pts[k].date, 5)) cerca.push(k);
+      const err = k => Math.abs(res[k] - f.a);
+      const mejor = cerca.sort((x, y) => err(x) - err(y))[0];
+      const lim = 0.5 * Math.abs(f.a);
+      if (mejor && err(mejor) < lim && (i < 1 || (res[i] != null && err(i) > lim + err(mejor)))) {
+        const d = f.d <= pts[mejor-1].date ? this._mas(pts[mejor-1].date, 1) : (f.d > pts[mejor].date ? pts[mejor].date : f.d);
+        poner(mejor, { ...f, d });
+      } else if (i > 0) poner(i, f);
+    });
+    // Saltos que nadie explica. Con los movimientos del bróker completos NO se deduce nada: lo que
+    // no está en su lista fue ganancia o pérdida (salvo un traspaso de acciones, que viene sin importe).
+    const br = this._broker();
+    let lect = []; try { lect = PORTIV_CHART.loadDaily(); } catch(e){}
+    for (let i = 1; i < n; i++) {
+      if (res[i] == null || pts[i]._fl) continue;
+      const a = pts[i-1], b = pts[i];
+      if (br && br.ok && b.date <= br.hasta && !br.t.some(t => t > this._mas(a.date, -3) && t <= this._mas(b.date, 3))) continue;
+      const dd = Math.max(1, this._dias(a.date, b.date));
+      const tol = Math.max(50, (0.05 + 0.003 * Math.min(10, dd)) * a.value);
+      if (!(Math.abs(res[i]) > tol)) continue;
+      // Un dato malo se deshace en el tramo siguiente; un depósito se queda.
+      if (i + 1 < n && res[i+1] != null && res[i] * res[i+1] < 0 && Math.abs(res[i+1]) > 0.6 * Math.abs(res[i])) { i++; continue; }
+      // Día: el del salto mayor entre las lecturas que la app grabó en ese tramo.
+      let d = b.date, top = 0.5 * Math.abs(res[i]), prev = a;
+      lect.filter(p => p.date > a.date && p.date <= b.date).forEach(p => { const s = (p.value - prev.value) * Math.sign(res[i]); if (s > top) { top = s; d = p.date; } prev = p; });
+      poner(i, { d, a: +res[i].toFixed(2), src: 'estimado' });
+    }
+    return pts;
+  },
+  // Días hábiles entre a y b cuando en medio entró o salió dinero: desde `a`, cada día se mueve lo
+  // que movió el mercado y el escalón cae en su fecha. Lo que falte hasta `b` se reparte por igual.
+  tramo(a, b, dias, today, B){
+    const fl = (b._fl || []).slice().sort((x, y) => x.d.localeCompare(y.d));
+    const ss = dias.concat([b.date]), v = [], f = ss.map(() => []);
+    let q = 0;
+    ss.forEach((s, j) => { while (q < fl.length && (fl[q].d <= s || j === ss.length - 1)) f[j].push(fl[q++]); });
+    // Cada día se mueve con la cartera de la víspera: el efectivo recién ingresado no sube con la bolsa.
+    let m = []; try { const C = B ? PORTIV_COMP.validas() : [], D = [a.date].concat(ss); m = ss.map((s, j) => this._mercado(D[j], s, today, B, C)); } catch(e){}
+    const hay = m.length === ss.length && m.every(x => x > 0), neto = fl.reduce((s, x) => s + x.a, 0), N = ss.length;
+    let act = a.value;
+    ss.forEach((s, j) => { act = (hay ? act * m[j] : act + (b.value - a.value - neto) / N) + f[j].reduce((t, x) => t + x.a, 0); v.push(act); });
+    const k = b.value / v[N-1], ok = v.every(x => x > 0) && k > 0.8 && k < 1.25;
+    if (!ok) return null;
+    return { valores: v.map((x, j) => +(x * Math.pow(k, (j + 1) / N)).toFixed(2)), f };
+  },
+  // Rendimiento de una serie con movimientos: dólares y % sin contar el dinero que entró o salió.
+  retorno(vals, flujos, dates){
+    const n = vals.length, ini = +vals[0] || 0, fin = +vals[n-1] || 0;
+    const neto = (flujos || []).reduce((s, f) => s + f.a, 0), change = +(fin - ini - neto).toFixed(2);
+    let base = ini;
+    const D = dates && dates[0] ? Math.max(1, this._dias(dates[0], dates[n-1])) : n - 1;
+    (flujos || []).forEach(f => { const t = dates && dates[f.i] ? this._dias(dates[0], dates[f.i]) : f.i; base += f.a * Math.max(0, 1 - t / D); });
+    // Casi todo retirado: el capital medio no sirve de divisor.
+    if (!(base > 0.05 * Math.max(ini, 1))) base = Math.max(ini, neto, 1);
+    return { change, changePct: ini > 0 || neto > 0 ? +(change / base * 100).toFixed(2) : 0, neto: +neto.toFixed(2) };
+  },
+};
+window.PORTIV_FLOW = PORTIV_FLOW;
+function _pvFlujosActivos(){
+  try { return localStorage.getItem('pv_broker_connected') === '1' && !!(window._BROKER_LIVE || window._BROKER_HIST_NONE); } catch(e){ return false; }
 }
 
 // ── RENDIMIENTO SÓLO POR MERCADO ─────────────────────────────────────────────────────────
@@ -23353,9 +23560,11 @@ function _pvSoloMercado(pts, today){
 // del hueco) ese hueco se deja como estaba. Devuelve una serie NUEVA ordenada.
 function _pvRellenoMercado(pts, today, habil){
   if (!Array.isArray(pts) || pts.length < 2) return pts;
-  if (typeof PORTIV_REF === 'undefined' || !PORTIV_REF.ready()) return pts;
-  let B; try { B = PORTIV_REF.base(); } catch(e){ return pts; }
-  if (!(B.fija <= 0.5)) return pts;   // media cartera sin cierres: el relleno sería casi una recta
+  const _conFl = pts.some(p => p._fl);
+  if (!_conFl && (typeof PORTIV_REF === 'undefined' || !PORTIV_REF.ready())) return pts;
+  let B = null; try { if (PORTIV_REF.ready()) B = PORTIV_REF.base(); } catch(e){}
+  if (B && !(B.fija <= 0.5)) B = null;
+  if (!B && !_conFl) return pts;   // media cartera sin cierres: el relleno sería casi una recta
   const MON = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
   const lbl = iso => { const d = new Date(iso + 'T12:00:00'); return `${d.getDate()} ${MON[d.getMonth()]}`; };
   const out = [pts[0]];
@@ -23369,9 +23578,15 @@ function _pvRellenoMercado(pts, today, habil){
       if (s >= b.date) break;
       if (habil(s)) dias.push(s);
     }
-    if (dias.length && dias.length <= 60 && a.value > 0 && b.value > 0) {
-      const ma = PORTIV_REF.valueAt(a.date, today, B), mb = PORTIV_REF.valueAt(b.date, today, B);
-      const ms = dias.map(s => PORTIV_REF.valueAt(s, today, B));
+    if ((b._fl || _pvFlujosActivos()) && dias.length && dias.length <= 60 && a.value > 0 && b.value > 0) {
+      const T = PORTIV_FLOW.tramo(a, b, dias, today, B);
+      if (T) {
+        dias.forEach((s, j) => out.push({ date: s, value: T.valores[j], label: lbl(s), _fill: true, ...(T.f[j].length ? { _fl: T.f[j] } : {}) }));
+        const _u = T.f[dias.length]; if (_u.length) b._fl = _u; else delete b._fl;
+      }
+    } else if (dias.length && dias.length <= 60 && a.value > 0 && b.value > 0) {
+      const ma = B && PORTIV_REF.valueAt(a.date, today, B), mb = B && PORTIV_REF.valueAt(b.date, today, B);
+      const ms = dias.map(s => B && PORTIV_REF.valueAt(s, today, B));
       if (ma > 0 && mb > 0 && ms.every(x => x > 0)) {
         const k = (b.value / a.value) / (mb / ma);
         if (k > 0.8 && k < 1.25) {
@@ -23872,7 +24087,7 @@ function _pvAuditarGrafica(){
   // 5) picos aislados
   for (let i = 1; i < vals.length - 1; i++) {
     const a = vals[i-1], b = vals[i], c = vals[i+1];
-    if (a > 0 && c > 0 && Math.abs(b / a - 1) > 0.2 && Math.abs(b / c - 1) > 0.2 && (b - a) * (b - c) > 0) { fallos.push('pico aislado en ' + (dates[i] || labs[i])); break; }
+    if (a > 0 && c > 0 && Math.abs(b / a - 1) > 0.2 && Math.abs(b / c - 1) > 0.2 && (b - a) * (b - c) > 0 && !(perfChart._pvFlujos || []).some(f => f.i === i || f.i === i + 1)) { fallos.push('pico aislado en ' + (dates[i] || labs[i])); break; }
   }
   return { ok: !fallos.length, fallos, info };
 }
@@ -24661,6 +24876,56 @@ var portivRetinaGuard = {
 // Plugin por-chart (NO global, para no afectar el donut): dibuja una guía
 // vertical + un punto sobre la línea en el valor bajo el cursor. Fondo blanco,
 // línea de guía sutil en gris-azulado para encajar con la paleta del app.
+// ── Dinero que entró o salió, sobre la curva: un aro con + o − en el escalón. Entra con fundido y se
+//    esconde mientras la línea se deforma entre períodos (sus índices son los de la serie nueva).
+const portivFlowMarks = {
+  id: 'portivFlowMarks',
+  afterDatasetsDraw(chart) {
+    const fl = chart._pvFlujos;
+    if (!fl || !fl.length) return;
+    if ((typeof _pvZoomRAF !== 'undefined' && _pvZoomRAF != null) || chart._pvFlN !== (chart.data.labels || []).length) { chart._pvFlT = 0; return; }
+    let quieto = false; try { quieto = window.PVM && PVM.reduced(); } catch(e){}
+    const now = performance.now(); if (!chart._pvFlT) chart._pvFlT = now;
+    const t = quieto ? 1 : Math.min(1, (now - chart._pvFlT) / 320), e = 1 - Math.pow(1 - t, 3);
+    const pts = chart.getDatasetMeta(0).data, c = chart.ctx, A = chart.chartArea; let ult = -99;
+    c.save(); c.globalAlpha = e;
+    fl.forEach(f => {
+      const p = pts[f.i]; if (!p || !isFinite(p.y)) return;
+      const r = 7 * (0.6 + 0.4 * e), x = Math.max(A.left + 8, Math.min(A.right - 8, p.x)), y = p.y;
+      if (x - ult < 15) return; ult = x;
+      c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2);
+      c.fillStyle = '#fff'; c.fill(); c.lineWidth = 1.75; c.strokeStyle = '#0b1c30'; c.stroke();
+      c.beginPath(); c.moveTo(x - 3, y); c.lineTo(x + 3, y); if (f.a > 0) { c.moveTo(x, y - 3); c.lineTo(x, y + 3); }
+      c.lineCap = 'round'; c.stroke();
+    });
+    c.restore();
+    if (t < 1 && !chart._pvFlR) chart._pvFlR = requestAnimationFrame(() => { chart._pvFlR = 0; try { chart.draw(); } catch(_){} });
+  }
+};
+// Desglose bajo la cabecera de Rendimiento: lo que hicieron tus posiciones y lo que pusiste tú, por
+// separado. Sólo aparece si en el período entró o salió dinero; se despliega y se pliega con PVM.
+function _pvFlujoFila(ds) {
+  const el = document.getElementById('pvFlRow'); if (!el) return;
+  const fl = (ds && ds.flujos) || [], neto = fl.reduce((s, f) => s + f.a, 0), ver = fl.length > 0;
+  const PV = window.PVM, pinta = () => {
+    const est = fl.some(f => f.src === 'estimado') ? '≈ ' : '', ch = +ds.change || 0;
+    const celda = (k, v, cls) => `<div class="pvfl-i"><span class="pvfl-k">${k}</span><b class="pvfl-v ${cls}">${v}</b></div>`;
+    el.innerHTML = celda(_L('Por tus posiciones', 'From your positions'), _pvphMoney(ch), ch < 0 ? 'neg' : 'pos')
+      + celda(neto < 0 ? _L('Dinero retirado', 'Money withdrawn') : _L('Dinero agregado', 'Money added'), est + (neto < 0 ? usd(-neto) : '+' + usd(neto)), '');
+  };
+  const clave = ver ? [activePeriod, Math.round(neto), getLang()].join('|') : '';
+  if (ver && !el.hidden && !el._cierra) {
+    if (el._clave === clave) pinta(); else if (PV) PV.swap(el, pinta); else pinta();
+  } else if (ver) {
+    el._cierra = false; pinta(); el.hidden = false; if (PV) PV.expand(el, true);
+  } else if (!el.hidden && !el._cierra) {
+    el._cierra = true;
+    const fin = () => { if (el._cierra) { el.hidden = true; el._cierra = false; } };
+    if (PV) PV.expand(el, false, fin); else fin();
+  }
+  el._clave = clave;
+}
+
 const portivCrosshair = {
   id: 'portivCrosshair',
   afterDraw(chart) {
@@ -24747,7 +25012,8 @@ function initPerfChart() {
     // calcularse con cierres de mercado atrasados (tramos reales aplanados por _pvSoloMercado).
     // v5 (28-nov): la curva sale de los cierres reales de tus posiciones (_pvSerieCierres) y el inicio
     // de cada período ya no se calcula aparte (antes el mismo día valía distinto en 1M y en 3M).
-    if (_snap && _snap.v !== 5) _snap = null;
+    // v6 (24-dic): el valor ya no se reescala con cada depósito y la foto lleva los movimientos.
+    if (_snap && _snap.v !== 6) _snap = null;
     const _day = (typeof PORTIV_CHART !== 'undefined') ? PORTIV_CHART._todayET() : '';
     if (_snap && _snap.day === _day && Array.isArray(_snap.values) && _snap.values.length > 2) d = _snap;
     // PRIMERA APERTURA DEL DÍA: la foto es de la sesión ANTERIOR, así que el gate de arriba la
@@ -24802,7 +25068,7 @@ function initPerfChart() {
   if (perfChart) { try { perfChart.destroy(); } catch(e){} perfChart = null; }
   perfChart = new Chart(ctx, {
     type: 'line',
-    plugins: [portivRetinaGuard, portivGradientBind, portivExtZonesAuto, portivCrosshair, portivEndDot],
+    plugins: [portivRetinaGuard, portivGradientBind, portivExtZonesAuto, portivFlowMarks, portivCrosshair, portivEndDot],
     data: {
       labels: d.labels,
       datasets: [{
@@ -25668,6 +25934,9 @@ function setPeriodData(period, ds, updMode) {
         ds.changePct = +(+_ovr).toFixed(2);
         const _b = _liveT / (1 + _ovr / 100);
         ds.change = (_b > 0) ? +(_liveT - _b).toFixed(2) : ds.change;
+      } else if (ds.flujos && ds.flujos.length) {
+        const _r = PORTIV_FLOW.retorno(ds.values, ds.flujos, ds.dates);
+        ds.change = _r.change; ds.changePct = _r.changePct;
       } else if (_first > 0) {
         ds.change = +(_liveT - _first).toFixed(2);
         ds.changePct = +(((_liveT - _first) / _first) * 100).toFixed(2);
@@ -25720,7 +25989,9 @@ function setPeriodData(period, ds, updMode) {
           // distintos. Con la fecha ISO del punto se añade el año y no hay duda de cuál es.
           try { const _ds = perfChart._pvDates || [], _iso = _ds[items[0].dataIndex];
             if (_iso && _ds.length && String(_ds[0]).slice(0, 4) !== String(_ds[_ds.length - 1]).slice(0, 4)) _t += ' ' + _iso.slice(0, 4); } catch(e){}
-          return _t + ': ' + usd(items[0]?.raw); };
+          const _f = (perfChart._pvFlujos || []).find(f => f.i === items[0]?.dataIndex);
+          const _l1 = _t + ': ' + usd(items[0]?.raw);
+          return _f ? [_l1, (_f.a > 0 ? _L('Agregaste ', 'Added ') : _L('Retiraste ', 'Withdrew ')) + (_f.est ? '≈ ' : '') + usd(Math.abs(_f.a))] : _l1; };
     // Ticks eje X: 1D muestra HH:MM; histórico oculta HH:MM intradías
     perfChart.options.scales.x.ticks.callback = period === '1D'
       ? function(value) { return this.getLabelForValue(value); }
@@ -25734,6 +26005,15 @@ function setPeriodData(period, ds, updMode) {
   // Fechas ISO de la serie pintada: las lee el zoom entre períodos para saber en qué punto
   // de la curva vieja ABRE la ventana nueva (encuadre exacto, no proporcional).
   try { perfChart._pvDates = Array.isArray(ds.dates) ? ds.dates.slice() : []; } catch(e){}
+  try {
+    // Un aro por punto (varios movimientos el mismo día se suman).
+    const _m = {}; (ds.flujos || []).forEach(f => { _m[f.i] = (_m[f.i] || 0) + f.a; });
+    const _k = Object.keys(_m).join() + '|' + ds.values.length;
+    if (perfChart._pvFlK !== _k) { perfChart._pvFlK = _k; perfChart._pvFlT = 0; }
+    perfChart._pvFlujos = Object.keys(_m).map(i => ({ i: +i, a: _m[i], est: (ds.flujos || []).some(f => f.i === +i && f.src === 'estimado') })).filter(f => Math.abs(f.a) >= 1);
+    perfChart._pvFlN = ds.values.length;
+    _pvFlujoFila(ds);   // también con la serie provisional: el desglose es del período anterior
+  } catch(e){}
   // RED DE SEGURIDAD CONTRA LA CURVA FANTASMA: al animar entre series de DISTINTO largo,
   // Chart.js re-mapea los puntos viejos sobre los índices nuevos e interpola → se ve una
   // segunda curva comprimiéndose. Con el MISMO largo la interpolación es punto a punto y
@@ -25753,7 +26033,7 @@ function setPeriodData(period, ds, updMode) {
     if ((period === '1M' || period === '1D') && !ds._provisional && !(period === '1M' && _hhmm)) {
       const _day = (typeof PORTIV_CHART !== 'undefined') ? PORTIV_CHART._todayET() : '';
       localStorage.setItem('pv_perf_snap_' + period, JSON.stringify({
-        v: period === '1M' ? 5 : 2, day: _day, labels: ds.labels, values: ds.values,
+        v: period === '1M' ? 6 : 2, day: _day, labels: ds.labels, values: ds.values, dates: ds.dates || [], flujos: ds.flujos || [],
         change: ds.change, changePct: ds.changePct, since: ds.since || '',
       }));
     }
@@ -55187,7 +55467,7 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
           if(localStorage.getItem('pv_broker_connected')==='1' && _dr!=='manual' && !_isSubReason(_dr)) localStorage.setItem('pv_broker_lost','1');
           if(_dr==='manual' || _isSubReason(_dr)) localStorage.removeItem('pv_broker_lost');
         }catch(e){}
-        try{ localStorage.removeItem('pv_broker_connected'); localStorage.removeItem('pv_broker_series'); window._BROKER_HISTORY_PENDING=false; window._BROKER_LIVE=false; }catch(e){}
+        try{ localStorage.removeItem('pv_broker_connected'); localStorage.removeItem('pv_broker_series'); localStorage.removeItem('pv_broker_flows'); window._BROKER_HISTORY_PENDING=false; window._BROKER_LIVE=false; }catch(e){}
         // Ya no hay conexión → se tiran los metadatos de la última que hubo. Van aquí y no
         // en el bloque de abajo porque ese bloque ahora CONSERVA lo que no venga en la
         // respuesta (ver allí): sin este borrado, los chips del broker y el aviso de
@@ -55462,7 +55742,7 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
     if(_typed == null) return;
     if(String(_typed).trim().toUpperCase() !== 'DESCONECTAR'){ toast('Texto incorrecto. Tu broker sigue conectado.'); return; }
     return stCall('snaptrade-disconnect', {}).then(function(){
-      try{ localStorage.removeItem('pv_broker_connected'); localStorage.removeItem('pv_broker_series'); localStorage.removeItem('pv_broker_inception'); localStorage.removeItem('pv_broker_lost'); }catch(e){}
+      try{ localStorage.removeItem('pv_broker_connected'); localStorage.removeItem('pv_broker_series'); localStorage.removeItem('pv_broker_flows'); localStorage.removeItem('pv_broker_inception'); localStorage.removeItem('pv_broker_lost'); }catch(e){}
       try{ window._BROKER_HISTORY_PENDING=false; window._BROKER_LIVE=false; window._BROKER_INCEPTION=null; }catch(e){}
       _render('disconnected');
       toast('Broker desconectado.');
@@ -55780,6 +56060,8 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
   // quedó fuera. Si falla, no pasa nada: la tarjeta se queda como estaba.
   function snapActivities(){
     return stCall('snaptrade-activities', {}).then(function(j){
+      // Con fecha: la gráfica pone cada depósito en su día. También «sin movimientos» (lista vacía).
+      try{ if(PORTIV_FLOW.guardar(j) && typeof _redrawActiveChart==='function') _redrawActiveChart(); }catch(e){}
       try{
         if(!j || !j.available){ window._SNAP_FLOWS = null; window._SNAP_FLOW_GAPS = null; return j; }
         window._SNAP_FLOWS = j.currencies || null;
@@ -66902,6 +67184,14 @@ html body #tab-portfolio #pvphRow .pvph-card {
 }
 html body #tab-portfolio #pvphRow .pvph-ch { display:flex; align-items:center; justify-content:space-between; gap:16px; min-width:0; }
 html body #tab-portfolio #pvphRow .pvph-cht { min-width:0; }
+/* Desglose del período: por tus posiciones · dinero que metiste. */
+html body #tab-portfolio #pvphRow .pvfl-row { display:flex; flex-wrap:wrap; gap:4px 22px; padding:12px 0 0; min-width:0; }
+html body #tab-portfolio #pvphRow .pvfl-row[hidden] { display:none; }
+html body #tab-portfolio #pvphRow .pvfl-i { display:flex; align-items:baseline; gap:7px; min-width:0; white-space:nowrap; }
+html body #tab-portfolio #pvphRow .pvfl-k { font-size:12.5px; font-weight:600; color:var(--pvph-muted); }
+html body #tab-portfolio #pvphRow .pvfl-v { font-size:13.5px; font-weight:700; color:var(--pvph-ink); font-variant-numeric:tabular-nums; }
+html body #tab-portfolio #pvphRow .pvfl-v.pos { color:var(--pvph-green); }
+html body #tab-portfolio #pvphRow .pvfl-v.neg { color:var(--pvph-red); }
 html body #tab-portfolio #pvphRow .pvph-ceb { font-size:13.5px; font-weight:700; line-height:1.3; color:var(--pvph-muted); margin:0 0 4px; }
 html body #tab-portfolio #pvphRow .pvph-ct { font-size:20px; font-weight:800; line-height:1.25; letter-spacing:-.02em; color:var(--pvph-ink); margin:0; }
 

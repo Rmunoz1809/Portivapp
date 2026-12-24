@@ -34,7 +34,7 @@
 //    dispararía el rendimiento calculado.
 //
 // Request  (POST): { userId?: string, force?: boolean, startDate?: string, endDate?: string }
-// Response (200):  { available, reason?, currencies, byMonth, transfers, unknownTypes,
+// Response (200):  { available, reason?, currencies, byMonth, flows, transferDays, transfers, unknownTypes,
 //                    signMismatches, undated, unusable, truncated, partial, accounts,
 //                    accountsMissing, accountsNoTxSupport, updatedAt, fromCache }
 // Response (4xx/5xx): { available:false, reason:"error", error } — al contrario que
@@ -142,7 +142,7 @@ Deno.serve(async (req) => {
     const cached: any = body?.force ? null : await readCache();
     if (
       // own: 1 = calculado sólo con las cuentas de este usuario (ver ownedAccounts).
-      cached && cached.own === 1 && cached.updatedAt &&
+      cached && cached.own === 1 && Array.isArray(cached.flows) && cached.updatedAt &&
       String(cached.updatedAt).slice(0, 10) === todayUTC()
     ) {
       return jsonResponse(req, { ...cached, fromCache: true });
@@ -279,6 +279,13 @@ Deno.serve(async (req) => {
     const currencies: Record<string, Bucket> = {};
     const months: Record<string, Record<string, Bucket>> = {};
     const transfers: Record<string, number> = {};
+    // Por DÍA: la gráfica pone cada depósito en su fecha y lo descuenta del rendimiento.
+    const daily: Record<string, number> = {};          // "AAAA-MM-DD|USD" → neto
+    const transferDays = new Set<string>();            // traspasos: sin importe, pero con fecha
+    const dayOf = (a: any): string | null => {
+      const d = String(a?.trade_date ?? a?.settlement_date ?? "").slice(0, 10);
+      return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null;
+    };
     const unknownTypes: Record<string, number> = {};
     const accountsMissing: string[] = [];
     let truncated = false;
@@ -311,6 +318,7 @@ Deno.serve(async (req) => {
 
         if (TRANSFER_TYPES.has(type)) {
           transfers[type] = (transfers[type] ?? 0) + 1;
+          const td = dayOf(act); if (td) transferDays.add(td);
           continue;
         }
         if (!isIn && !isOut) {
@@ -347,6 +355,9 @@ Deno.serve(async (req) => {
         months[month] ??= {};
         months[month][ccy] ??= emptyBucket();
         add(months[month][ccy], amount);
+        const day = dayOf(act);
+        if (day) daily[`${day}|${ccy}`] = (daily[`${day}|${ccy}`] ?? 0) + amount;
+        else undated++;
       }
     }
 
@@ -363,6 +374,10 @@ Deno.serve(async (req) => {
       ...(available ? {} : { reason: partial ? "unavailable" : "empty" }),
       currencies,
       byMonth,
+      flows: Object.keys(daily).sort().map((k) => ({
+        date: k.slice(0, 10), ccy: k.slice(11), amount: Math.round(daily[k] * 100) / 100,
+      })),
+      transferDays: Array.from(transferDays).sort(),
       transfers,
       unknownTypes,
       signMismatches,
