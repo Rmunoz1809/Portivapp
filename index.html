@@ -16877,7 +16877,7 @@ function renderTable(T, opts) {
       <div style="font-size:13px;color:var(--text3);line-height:1.6;max-width:420px;margin:0 auto 16px;">Conecta tu broker para importarlas automáticamente o añádelas a mano.</div>
       <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
         <button class="pe-add-btn" onclick="try{showTab('settings')}catch(e){}">Conectar broker</button>
-        <button class="pe-add-btn" onclick="try{showTab('settings')}catch(e){}">Añadir manualmente</button>
+        <button class="pe-add-btn" onclick="try{_pvCargarAMano()}catch(e){}">Añadir manualmente</button>
       </div>
     </td></tr>` + html;
   }
@@ -47606,6 +47606,8 @@ html body #pvProWall .pvw-code-in:focus { border-color:var(--w-navy); }
       try { var _bk = window._pvBrokerChoice(); if (_bk && _bk.name) title = 'Conecta tu ' + _bk.name + ' y analiza tu cartera'; } catch(e){}
     }
     window._pvWallOrigin = origin || '';
+    // Lo que sigue si se cierra sin comprar (p. ej. cargar la cartera a mano). Vale para este muro.
+    var alCerrar = window._pvWallAlCerrar || null; window._pvWallAlCerrar = null;
     var trust = (ctx && ctx.noBroker) ? '' : _PVW_TRUST;
     var order = _PVW_FEATS.slice();
     if (ctx && order[ctx.lead]) order.unshift(order.splice(ctx.lead, 1)[0]);
@@ -48040,6 +48042,7 @@ html body #pvProWall .pvw-code-in:focus { border-color:var(--w-navy); }
               && !/^(INPUT|TEXTAREA|SELECT)$/.test(prevFocus.tagName) && !prevFocus.isContentEditable) prevFocus.focus({ preventScroll:true });
         } catch(e){}
         // Sin compra: la misma salida que tenía la cancelación de la hoja de RevenueCat.
+        if (reason === 'dismiss' && alCerrar) { try { alCerrar(); } catch(e){} return; }
         if (reason === 'dismiss' && window._pvPaywallFromQuiz) { try { window._pvEnterFreeApp(); } catch(e){} }
       }
       if (reduced() || !dlg.animate) { fin(); return; }
@@ -71608,14 +71611,29 @@ body.dark-theme .pvbp-empty-b button.pvbp-2{ background:var(--bp-fill); color:va
     answer(kind, b);
     close(cb);
   }
-  // Carga a mano: total → editor de posiciones. Al guardar la primera cartera sale el muro
-  // «Tu cartera, analizada a fondo» (una vez, y sólo sin Portiv Pro).
+  // Carga a mano: primero el muro «Tu cartera, analizada a fondo» (sólo sin Portiv Pro) y, al
+  // pagar o al cerrarlo, total → portafolio → «Agregar activo».
   function goManual(){
-    try { var q = $i('pqOverlay'); if (q && q.classList.contains('open')) { window._pvPaywallFromQuiz = false; q.classList.remove('open'); } } catch(e){}
-    try { if (!(window._pvSubActive && window._pvSubActive())) sessionStorage.setItem('pv_muro_manual', '1'); } catch(e){}
-    var editor = function(){ try { window._pvManualOnboard({ skipCash: true }); } catch(e){} };
-    try { window._pvAskCash({ force: true, onDone: editor }); } catch(e){ editor(); }
+    var pro = false;
+    try { pro = !!((window._pvSubActive && window._pvSubActive()) || window._PV_IS_OWNER === true || (window._pvIsDemoAccount && window._pvIsDemoAccount())); } catch(e){}
+    if (pro) { cargarAMano(); return; }
+    window._pvPaywallFromQuiz = false;   // al cerrar se sigue con la carga, no se entra al plan gratis
+    window._pvWallAlCerrar = cargarAMano;
+    try { window._pvShowPaywall('manual'); } catch(e){ window._pvWallAlCerrar = null; cargarAMano(); }
   }
+  function cargarAMano(){
+    try { var q = $i('pqOverlay'); if (q && q.classList.contains('open')) { window._pvPaywallFromQuiz = false; q.classList.remove('open'); } } catch(e){}
+    // Sin efectivo no se puede agregar nada («Cash insuficiente»): quien omite el total se
+    // queda en su portafolio, donde están los botones.
+    var agregar = function(){
+      try { showTab('portfolio'); } catch(e){}
+      setTimeout(function(){ try { if (CASH > 0) openAddStock(); } catch(e){} }, 380);
+    };
+    var hay = false; try { hay = HOLDINGS.length > 0; } catch(e){}
+    if (hay) { agregar(); return; }
+    try { window._pvAskCash({ force: true, onDone: agregar }); } catch(e){ agregar(); }
+  }
+  window._pvCargarAMano = cargarAMano;
   window._pvBrokerChoice = choice;
   window._pvAskBroker = function(cb){ return open({ ask: cb || function(){} }); };
   window._pvBrokerWallOrigin = function(){
@@ -71642,21 +71660,6 @@ body.dark-theme .pvbp-empty-b button.pvbp-2{ background:var(--bp-fill); color:va
     }
     window.snapConnect();
   };
-  try {
-    var _aplicar = window.aiPortApply;
-    if (typeof _aplicar === 'function') window.aiPortApply = function(){
-      var r = _aplicar.apply(this, arguments);
-      try {
-        if (!window._BROKER_APPLYING && sessionStorage.getItem('pv_muro_manual') && HOLDINGS.length) {
-          sessionStorage.removeItem('pv_muro_manual');
-          // Un momento para ver su cartera ya cargada antes de hablarle de Pro.
-          if (!(window._pvSubActive && window._pvSubActive())) setTimeout(function(){ try { window._pvShowPaywall('manual'); } catch(e){} }, 2600);
-        }
-      } catch(e){}
-      return r;
-    };
-  } catch(e){}
-
   function clearQ(focus){
     var qi = $i('pvbpQ'); if (qi) { qi.value = ''; if (focus) qi.focus(); }
     S.q = ''; $i('pvbpClear').hidden = true; paint(true);
@@ -71730,7 +71733,7 @@ body.dark-theme .pvbp-empty-b button.pvbp-2{ background:var(--bp-fill); color:va
 html body #pvCancelAsk{ z-index:12300; --ca-ink:#0b1c30; --ca-mute:#6b7789; --ca-line:#e6eaf1; --ca-fill:#f4f6fa; --ca-card:#fff; }
 /* El aviso amarillo «Tu suscripción está cancelada» flota abajo y tapaba los botones de la hoja. */
 #pvSubBanner{ transition:opacity .28s cubic-bezier(.22,1,.36,1); }
-body:has(#pvCancelAsk.open:not(.closing), #pvBrokerPick.open:not(.closing), #pvAskCash) #pvSubBanner{ opacity:0 !important; pointer-events:none !important; }
+body:has(.as-overlay.open:not(.closing), #pvAskCash) #pvSubBanner{ opacity:0 !important; pointer-events:none !important; }
 html body #pvCancelAsk > .as-card{ max-width:480px; height:auto !important; min-height:0 !important; }
 html body #pvCancelAsk .as-broker-header{ padding-bottom:16px !important; }
 html body #pvCancelAsk .as-body{ padding-top:4px !important; padding-bottom:calc(24px + env(safe-area-inset-bottom)) !important; }
@@ -71821,7 +71824,7 @@ html body #pvCancelAsk .as-body{ padding-top:4px !important; padding-bottom:calc
       return;
     }
     close(function(){
-      if (a === 'manual') { try { window._pvManualOnboard({ skipCash: (function(){ try { return HOLDINGS.length > 0; } catch(e){ return false; } })() }); } catch(e){} }
+      if (a === 'manual') { try { window._pvCargarAMano(); } catch(e){} }
       if (a === 'analizar') { try { showTab('analizar'); } catch(e){} }
     });
   }
