@@ -31,6 +31,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { verifyEntitlementWithStore, blocksRevocation } from "../_shared/entitlement.ts";
 import { processCreatorEvent } from "../_shared/creators.ts";
+import { askWhyCanceled } from "../_shared/cancel-ask.ts";
 
 // ── Configuración de negocio ───────────────────────────────────────────────
 // Identificador del entitlement en RevenueCat (case-sensitive). Verificado en
@@ -444,6 +445,8 @@ Deno.serve(async (req) => {
     }
     applied.push({ uid, skipped: r.skipped ?? null });
     log("applied", type, uid, plan.status, "active=" + plan.active, r.skipped ?? "");
+    // Aviso «¿Qué pasó?». Nunca lanza ni cambia la respuesta.
+    if (type === "CANCELLATION" && !r.skipped) await askWhyCanceled(admin, uid, ev);
   }
 
   // Compatibilidad con el criterio de aceptación #12: si el único destino se

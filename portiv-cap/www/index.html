@@ -47402,6 +47402,14 @@ html body #pvProWall .pvw-code-in:focus { border-color:var(--w-navy); }
   var _PVW_CTX = {
     quiz:      { lead: 3, title: 'Tu cartera, ajustada a tu perfil',
                  sub: 'Conecta tu broker y Portiv revisa cada posición contra tu perfil: qué encaja, qué sobra y cómo rebalancear.' },
+    // Los tres de «¿Dónde tienes tus inversiones?». noBroker: fuera la fila «Conecta tu broker»
+    // y la línea de solo lectura: a esta persona no se le promete una conexión que no va a tener.
+    quizbroker:{ lead: 0, title: 'Conecta tu broker y analiza tu cartera',
+                 sub: 'Tus posiciones entran solas y Portiv revisa cada una contra tu perfil: qué encaja, qué sobra y cómo rebalancear.' },
+    manual:    { lead: 3, noBroker: true, title: 'Tu cartera, analizada a fondo',
+                 sub: 'Con las posiciones que agregas a mano: diagnóstico, retorno esperado y un plan para ajustarla a tu perfil.' },
+    empezar:   { lead: 2, noBroker: true, title: 'Estudia antes de tu primera inversión',
+                 sub: 'Resultados, finanzas y noticias de cada empresa, y Portiv IA para resolver tus dudas antes de comprar.' },
     ai:        { lead: 1, title: 'Sigue preguntándole a Portiv IA',
                  sub: 'Sin límite semanal: un analista que conoce tu cartera y responde con tus posiciones.' },
     news:      { lead: 4, title: 'Las noticias que mueven tu cartera',
@@ -47593,8 +47601,15 @@ html body #pvProWall .pvw-code-in:focus { border-color:var(--w-navy); }
     if (origin === 'quiz') {
       try { var prof = window.getInvestorProfile && window.getInvestorProfile(); if (prof && prof.label) title += ' ' + prof.label; } catch(e){}
     }
+    // «Conecta tu Schwab y analiza tu cartera»: el broker que acaba de decir.
+    if (origin === 'quizbroker') {
+      try { var _bk = window._pvBrokerChoice(); if (_bk && _bk.name) title = 'Conecta tu ' + _bk.name + ' y analiza tu cartera'; } catch(e){}
+    }
+    window._pvWallOrigin = origin || '';
+    var trust = (ctx && ctx.noBroker) ? '' : _PVW_TRUST;
     var order = _PVW_FEATS.slice();
     if (ctx && order[ctx.lead]) order.unshift(order.splice(ctx.lead, 1)[0]);
+    if (ctx && ctx.noBroker) order = order.filter(function(f){ return f !== _PVW_FEATS[0]; });
     var feats = order.map(function(f){
       return '<li class="pvw-li"><span class="pvw-ic">' + _pvwIc(f[0]) + '</span>'
         + '<span class="pvw-li-x"><b class="pvw-li-t">' + f[1] + '</b><span class="pvw-li-d">' + f[2] + '</span></span></li>';
@@ -47615,7 +47630,7 @@ html body #pvProWall .pvw-code-in:focus { border-color:var(--w-navy); }
       +       '<h2 class="pvw-title" id="pvwTitle">' + esc(title) + '</h2>'
       +       '<p class="pvw-sub">' + esc(sub) + '</p>'
       +       '<div class="pvw-plans pvw-plans-hero" role="radiogroup" aria-label="Elige tu plan"></div>'
-      +       _PVW_TRUST.replace('pvw-trust', 'pvw-trust pvw-trust-hero')
+      +       trust.replace('pvw-trust', 'pvw-trust pvw-trust-hero')
       +     '</header>'
       +     '<section class="pvw-feats" aria-label="Lo que incluye Portiv Pro">'
       +       '<div class="pvw-feats-eb">Incluido en Portiv Pro</div>'
@@ -47626,7 +47641,7 @@ html body #pvProWall .pvw-code-in:focus { border-color:var(--w-navy); }
       +   '<div class="pvw-buy">'
       +     '<div class="pvw-buy-h"><h3>Elige tu plan</h3><p>Cambia de plan o cancela cuando quieras.</p></div>'
       +     '<div class="pvw-plans pvw-plans-buy" role="radiogroup" aria-label="Elige tu plan"></div>'
-      +     _PVW_TRUST.replace('pvw-trust', 'pvw-trust pvw-trust-buy')
+      +     trust.replace('pvw-trust', 'pvw-trust pvw-trust-buy')
       +     '<p class="pvw-msg" role="status" hidden></p>'
       +     '<button type="button" class="pvw-cta" disabled>'
       +       '<span class="pvw-spin" hidden></span>'
@@ -48990,6 +49005,10 @@ html body #pvProWall .pvw-code-in:focus { border-color:var(--w-navy); }
     return _gateInflight;
   };
 
+  // Si la app se reveló antes de que se leyera este script (HTML grande, red rápida), el pase
+  // del arranque en revealApp() no encontró _pvSubGate: se hace aquí.
+  if (window._pvRevealed) setTimeout(function(){ try { window._pvSubGate(); } catch(e){} }, 0);
+
   // ── Evaluación + pintado ────────────────────────────────────────────────
   async function _subGateRun(){
     // Sólo la señal DURA corta antes de leer: si el sistema dice que no hay
@@ -49039,6 +49058,8 @@ html body #pvProWall .pvw-code-in:focus { border-color:var(--w-navy); }
             ? ('Tu suscripción está cancelada. Conservas el acceso hasta el ' + _f + '.')
             : 'Tu suscripción está cancelada. Conservas el acceso hasta el fin del periodo.',
           _nat ? 'Gestionar suscripción' : 'Reactivar', window._pvRetryPayment);
+        // «¿Qué pasó?»: una sola vez por suscripción cancelada.
+        try { if (window._pvCancelAsk) window._pvCancelAsk(st.expiresAt, _f); else window.__pvCancelAskPend = [st.expiresAt, _f]; } catch(e){}
       }
       return st;
     }
@@ -49084,7 +49105,7 @@ html body #pvProWall .pvw-code-in:focus { border-color:var(--w-navy); }
       // _last y la clase del DOM se actualizan ANTES de snapConnect(): su gate de
       // cliente lee window._pvIsPro y sin esto rebotaría al paywall a alguien que
       // acaba de pagar. También quita los candados de la app sin recargar.
-      if (st && st.active) { _last = st; _pvApplyProClass(); window._pvGateBusy = false; _bannerHide(); _unblock(); try { window.snapConnect(); } catch(e){} return true; }
+      if (st && st.active) { _last = st; _pvApplyProClass(); window._pvGateBusy = false; _bannerHide(); _unblock(); try { (window._pvPostPurchase || window.snapConnect)(); } catch(e){} return true; }
       await new Promise(function(r){ setTimeout(r, 1000); });
       t0++;
     }
@@ -49466,7 +49487,9 @@ html body #pvProWall .pvw-code-in:focus { border-color:var(--w-navy); }
     // Las diapositivas de "cómo funciona" ya se vieron al iniciar sesión, antes
     // de las preguntas, así que aquí se va derecho al muro.
     const _pqMuro = ()=>{
-      try{ if(typeof window._pvShowPaywall==='function'){ window._pvShowPaywall('quiz'); return; } }catch(e){}
+      // El origen depende de lo que contestó en «¿Dónde tienes tus inversiones?».
+      var _or = 'quiz'; try{ _or = window._pvBrokerWallOrigin() || 'quiz'; }catch(e){}
+      try{ if(typeof window._pvShowPaywall==='function'){ window._pvShowPaywall(_or); return; } }catch(e){}
       try{ window.snapConnect(); }catch(e){} // fallback si no hay paywall
     };
     // El botón hace SU acción primero (el muro / conectar el broker), sin el permiso de
@@ -49493,7 +49516,15 @@ html body #pvProWall .pvw-code-in:focus { border-color:var(--w-navy); }
         // colaba entre las preguntas y el precio y el muro ya no salía "de una". El
         // permiso se sigue pidiendo por el gate perezoso de _aiFetch, en el primer uso
         // real de la IA, y por el CTA (que conserva el camino de siempre).
-        _pqMuro();
+        // Antes del precio, UNA pregunta: «¿Dónde tienes tus inversiones?» (24 dic 2026). El
+        // muro promete conectar el broker y había quien descubría DESPUÉS de activar la prueba
+        // que el suyo no estaba. Si la hoja no puede abrirse, el muro sale como siempre.
+        var _preg = false;
+        try { _preg = window._pvAskBroker(function(){
+          try { var _f = document.getElementById('pqFinish'); if (_f) _f.textContent = window._pvBrokerCta(); } catch(e){}
+          _pqMuro();
+        }); } catch(e){}
+        if (!_preg) _pqMuro();
       }
     } catch(e){}
     // Aviso IBKR: informativo, independiente del CTA. No toca el flujo del paywall.
@@ -63104,6 +63135,12 @@ html body #tab-analizar:has(> #analizar-portfolio-section[style*="none"]) #pvaHe
     // la tarjeta dice "conectado" y no hay nada que hacer; si sigue caída, el botón
     // "Reconectar <broker>" abre el portal directo en modo reconexión (misma conexión, mismo
     // historial). No se abre el portal a ciegas desde aquí por eso mismo.
+    // Aviso «¿Qué pasó con Portiv Pro?» (rc-webhook → cancel-ask.ts): abre la pregunta.
+    if (/^portiv:\/\/cancelacion/i.test(url)) {
+      try { if (typeof showTab === 'function') showTab('portfolio'); } catch(e){}
+      try { window._pvCancelAskFromPush(); } catch(e){}
+      return;
+    }
     if (/^portiv:\/\/broker\/reconectar/i.test(url)) {
       try { if (typeof showTab === 'function') showTab('settings'); } catch(e){}
       setTimeout(function(){
@@ -71091,6 +71128,10 @@ html body .as-overlay.pvts.pvts-at-done .as-cancel#cashBackBtn{ display:none !im
             <button type="button" role="tab" data-f="crypto" aria-selected="false">Cripto</button>
           </div>
         </div>
+        <div class="pvbp-alt" id="pvbpAlt" hidden>
+          <button type="button" data-pvbp="noinvierte">Todavía no invierto</button>
+          <button type="button" data-pvbp="prefiereno">Prefiero no decirlo</button>
+        </div>
         <ul class="pvbp-trust" aria-label="Seguridad">
           <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5.5c0 4.3-2.9 8.1-7 9.5-4.1-1.4-7-5.2-7-9.5V6l7-3z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8.8 12.2l2.2 2.2 4.3-4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Solo lectura</li>
           <li><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 10.5V7.8a3.5 3.5 0 017 0v2.7" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>Cifrado</li>
@@ -71137,6 +71178,17 @@ html body #pvBrokerPick .as-confirm{ min-width:0; white-space:nowrap; overflow:h
 .pvbp-seg button.on{ color:var(--bp-ink); }
 .pvbp-seg-th{ position:absolute; z-index:0; top:3px; bottom:3px; left:3px; width:calc((100% - 6px) / 3); border-radius:9px; background:var(--bp-card);
   box-shadow:0 1px 2px rgba(11,28,48,.08), 0 0 0 1px rgba(11,28,48,.04); transition:transform .32s var(--pv-ease-out, cubic-bezier(.22,1,.36,1)); }
+
+/* ── Modo pregunta («¿Dónde tienes tus inversiones?», tras el cuestionario) ── */
+.pvbp-alt{ display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; margin-top:12px; }
+.pvbp-alt[hidden]{ display:none; }
+.pvbp-alt button{ min-height:44px; padding:8px 10px; border:1px solid var(--bp-line); border-radius:12px; background:var(--bp-card); color:var(--bp-ink);
+  font:600 13.5px/1.25 var(--font, system-ui); cursor:pointer; transition:border-color .2s var(--pv-ease, ease), background .2s var(--pv-ease, ease), transform .12s var(--pv-ease, ease); }
+.pvbp-alt button:hover{ border-color:#cfd6e2; }
+.pvbp-alt button:active{ transform:scale(.98); background:var(--bp-fill); }
+html body #pvBrokerPick.pvbp-ask .pvts-steps, html body #pvBrokerPick.pvbp-ask #pvbpSeg, html body #pvBrokerPick.pvbp-ask .pvbp-trust{ display:none !important; }
+html body #pvBrokerPick.pvbp-ask .as-broker-header{ padding-bottom:16px !important; }
+.pvbp-nota{ margin:14px 2px 0; font-size:14.5px; line-height:1.55; color:var(--bp-mute); }
 
 /* ── Franja de seguridad ── */
 .pvbp-trust{ list-style:none; margin:14px 0 0; padding:0; display:flex; flex-wrap:wrap; gap:6px 12px; }
@@ -71201,7 +71253,7 @@ html body #pvBrokerPick .as-confirm{ min-width:0; white-space:nowrap; overflow:h
 .pvbp-empty p{ margin:0 auto; max-width:360px; font-size:14px; line-height:1.5; color:var(--bp-mute); }
 .pvbp-empty-b{ display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin-top:16px; }
 .pvbp-empty-b button{ height:44px; padding:0 18px; border:0; border-radius:12px; background:var(--bp-ink); color:#fff; font:700 14px var(--font, system-ui); cursor:pointer; }
-.pvbp-empty-b button.sec{ background:var(--bp-fill); color:var(--bp-ink); border:1px solid var(--bp-line); }
+.pvbp-empty-b button.pvbp-2{ background:var(--bp-fill); color:var(--bp-ink); border:1px solid var(--bp-line); }
 
 /* ── Paso 2 · ficha del broker, qué verá Portiv, qué no, cómo funciona ── */
 .pvbp-head{ display:flex; align-items:center; gap:14px; padding:16px; border:1px solid var(--bp-line); border-radius:18px; background:var(--bp-card); }
@@ -71251,12 +71303,12 @@ body.dark-theme .pvbp-row:hover, body.dark-theme .pvbp-letter{ background:#141c2
 body.dark-theme .pvbp-chip, body.dark-theme .pvbp-can.no > div{ color:#c3cbd7; }
 body.dark-theme .pvbp-sk i, body.dark-theme .pvbp-sk b{ background:#1b2433 linear-gradient(90deg, #1b2433 0, #253046 80px, #1b2433 160px) no-repeat; background-size:200px 100%; }
 body.dark-theme .pvbp-empty-b button{ background:#fff; color:#0b1c30; }
-body.dark-theme .pvbp-empty-b button.sec{ background:var(--bp-fill); color:var(--bp-ink); }
+body.dark-theme .pvbp-empty-b button.pvbp-2{ background:var(--bp-fill); color:var(--bp-ink); }
 
 @media (max-width:340px){ .pvbp-can{ grid-template-columns:1fr; } }
 @media (prefers-reduced-motion: reduce){
   .pvbp-sk i, .pvbp-sk b{ animation:none !important; }
-  .pvbp-card, .pvbp-row, .pvbp-seg-th, .pvbp-seg button{ transition:none !important; }
+  .pvbp-card, .pvbp-row, .pvbp-seg-th, .pvbp-seg button, .pvbp-alt button{ transition:none !important; }
 }
 </style>
 <script id="pvBrokerPickJs">
@@ -71293,6 +71345,11 @@ body.dark-theme .pvbp-empty-b button.sec{ background:var(--bp-fill); color:var(-
   }
   var S = { list: null, loading: false, failed: false, step: 'pick', pick: null, mode: '', q: '', f: 'all' };
 
+  // Los que preguntan y Portiv todavía NO puede conectar (no están en SnapTrade). Sólo salen en
+  // el modo pregunta y al buscarlos: [slug, nombre, tipo, país]. Logo en logos/brokers/X-*.png.
+  var NOCON = [["X-GBM","GBM","Bolsa","México"],["X-ACTINVER","Actinver","Bolsa","México"],["X-KUSPIT","Kuspit","Bolsa","México"],["X-BITSO","Bitso","Cripto","Latinoamérica"],["X-NU","Nu","Bolsa","Latinoamérica"],["X-MERCADOPAGO","Mercado Pago","Bolsa","Latinoamérica"],["X-HAPI","Hapi","Bolsa","Latinoamérica"],["X-TRII","trii","Bolsa","Colombia"],["X-TYBA","tyba","Fondos","Colombia"],["X-RACIONAL","Racional","Bolsa","Chile"],["X-FINTUAL","Fintual","Fondos","Chile · México"],["X-COCOS","Cocos Capital","Bolsa","Argentina"],["X-IOL","InvertirOnline (IOL)","Bolsa","Argentina"],["X-BALANZ","Balanz","Bolsa","Argentina"],["X-BULLMARKET","Bull Market Brokers","Bolsa","Argentina"],["X-PPI","Portfolio Personal (PPI)","Bolsa","Argentina"],["X-REVOLUT","Revolut","Bolsa","Europa"],["X-TRADEREPUBLIC","Trade Republic","Bolsa","Europa"],["X-MYINVESTOR","MyInvestor","Fondos","España"]]
+    .map(function(r){ LOCAL[r[0]] = 1; return { slug:r[0], name:r[1], nocon:true, sub:r[2] + ' · ' + r[3], crypto:r[2] === 'Cripto', region:'', host:'' }; });
+
   function isIbkr(b){ return !!b && (IBKR_RE.test(norm(b.slug)) || norm(b.name).indexOf('interactivebrokers') === 0); }
   function isDemo(b){ return /paper|-sim$|practice/i.test(b.slug); }
   function visible(){
@@ -71305,6 +71362,7 @@ body.dark-theme .pvbp-empty-b button.sec{ background:var(--bp-fill); color:var(-
     return l;
   }
   function meta(b){
+    if (b.nocon) return b.sub;
     if (isDemo(b)) return 'Cuenta de práctica';
     var t = b.crypto ? 'Cripto' : 'Bolsa';
     return t + (b.region && REG[b.region] ? ' · ' + REG[b.region] : '');
@@ -71320,6 +71378,7 @@ body.dark-theme .pvbp-empty-b button.sec{ background:var(--bp-fill); color:var(-
   }
   var CHEV = '<svg class="pvbp-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   function tag(b){
+    if (b.nocon) return '<span class="pvbp-tag">A mano</span>';
     if (b.maintenance) return '<span class="pvbp-tag warn">Mantenimiento</span>';
     if (b.degraded) return '<span class="pvbp-tag warn">Incidencias</span>';
     if (isIbkr(b)) return '<span class="pvbp-tag">Con guía</span>';
@@ -71378,18 +71437,23 @@ body.dark-theme .pvbp-empty-b button.sec{ background:var(--bp-fill); color:var(-
   }
   function filtered(){
     var f = S.f;
+    if (S.ask) {
+      return visible().filter(function(b){ return !isDemo(b); }).concat(NOCON)
+        .sort(function(a, b){ return a.name.localeCompare(b.name, 'es', { sensitivity: 'base' }); });
+    }
     return visible().filter(function(b){ return f === 'all' || (f === 'crypto' ? b.crypto : !b.crypto); });
   }
   function paint(animate){
     var box = $i('pvbpList'); if (!box) return;
     var all = filtered(), q = norm(S.q), h = '';
     if (q) {
-      var res = all.filter(function(b){ return norm(b.name).indexOf(q) >= 0 || norm(b.slug).indexOf(q) >= 0 || norm(b.host).indexOf(q) >= 0; });
+      var res = (S.ask ? all : all.concat(NOCON)).filter(function(b){ return norm(b.name).indexOf(q) >= 0 || norm(b.slug).indexOf(q) >= 0 || norm(b.host).indexOf(q) >= 0; });
       res.sort(function(a, b){ return (norm(a.name).indexOf(q) === 0 ? 0 : 1) - (norm(b.name).indexOf(q) === 0 ? 0 : 1); });
       if (!res.length) {
         box.innerHTML = '<div class="pvbp-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>'
-          + '<h4>Sin resultados para «' + esc(S.q.trim()) + '»</h4><p>Portiv se conecta con los brokers de esta lista. Revisa el nombre o mira la lista completa.</p>'
-          + '<div class="pvbp-empty-b"><button type="button" data-pvbp="clear">Ver todos</button></div></div>';
+          + '<h4>Sin resultados para «' + esc(S.q.trim()) + '»</h4><p>Todavía no podemos conectarlo solo. Puedes agregar tus posiciones a mano y Portiv las analiza igual.</p>'
+          + '<div class="pvbp-empty-b"><button type="button" data-pvbp="otro">Agregar a mano</button><button type="button" class="pvbp-2" data-pvbp="clear">Ver todos</button></div></div>';
+        enter(box.querySelectorAll('.pvbp-empty'), { max: 1 });
         return;
       }
       h = '<div class="pvbp-l">Resultados<small>' + res.length + '</small></div><div class="pvbp-list">' + res.map(row).join('') + '</div>';
@@ -71401,7 +71465,7 @@ body.dark-theme .pvbp-empty-b button.sec{ background:var(--bp-fill); color:var(-
       var cols = (window.innerWidth >= 560) ? 3 : 2, cap = cols === 3 ? 9 : 6;
       pop = pop.slice(0, Math.max(cols, Math.floor(Math.min(pop.length, cap) / cols) * cols));
       if (pop.length) h += '<div class="pvbp-l">Populares</div><div class="pvbp-grid">' + pop.map(card).join('') + '</div>';
-      h += '<div class="pvbp-l">' + (S.f === 'crypto' ? 'Exchanges de cripto' : S.f === 'stock' ? 'Brokers de bolsa' : 'Todos los brokers') + '<small>' + all.length + '</small></div><div class="pvbp-list">';
+      h += '<div class="pvbp-l">' + (S.ask ? 'Todos' : S.f === 'crypto' ? 'Exchanges de cripto' : S.f === 'stock' ? 'Brokers de bolsa' : 'Todos los brokers') + '<small>' + all.length + '</small></div><div class="pvbp-list">';
       var last = '';
       all.forEach(function(b){
         var L = (norm(b.name)[0] || '#').toUpperCase(); if (/[0-9]/.test(L)) L = '#';
@@ -71423,7 +71487,10 @@ body.dark-theme .pvbp-empty-b button.sec{ background:var(--bp-fill); color:var(-
     $i('pvbpGo').hidden = st !== 'go';
     steps(st === 'pick' ? 0 : 1);
     var sub = $i('pvbpSub');
-    if (sub) sub.innerHTML = st === 'go' && S.pick ? 'Vas a conectar <b>' + esc(S.pick.name) + '</b>' : 'Elige dónde tienes tus inversiones';
+    var tt = $i('pvbpTitle'); if (tt) tt.textContent = S.ask && st === 'pick' ? '¿Dónde tienes tus inversiones?' : (S.pick && S.pick.nocon ? 'Agrega tu cartera a mano' : 'Conecta tu broker');
+    if (sub) sub.innerHTML = st === 'go' && S.pick ? (S.pick.nocon ? 'Tu broker: <b>' + esc(S.pick.name) + '</b>' : 'Vas a conectar <b>' + esc(S.pick.name) + '</b>')
+      : (S.ask ? 'Así te enseñamos lo que Portiv puede hacer con tu cartera' : 'Elige dónde tienes tus inversiones');
+    var stp = $i('pvbpSteps'); if (stp) stp.hidden = !!(S.pick && S.pick.nocon && st === 'go');
     try { var b = $i('pvbpBody'); if (b) b.scrollTop = 0; } catch(e){}
   }
   function setFilter(f){
@@ -71439,8 +71506,28 @@ body.dark-theme .pvbp-empty-b button.sec{ background:var(--bp-fill); color:var(-
   var ICON_SHIELD = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5.5c0 4.3-2.9 8.1-7 9.5-4.1-1.4-7-5.2-7-9.5V6l7-3z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8.8 12.2l2.2 2.2 4.3-4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   var ICON_WARN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3l9-16z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 10v4.5M12 17.2v.3" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>';
 
+  // «GBM todavía no se conecta solo»: se dice ANTES de cobrar y se ofrece la carga a mano.
+  function chooseManual(b){
+    S.pick = b;
+    var n = esc(b.name);
+    if (S.ask) answer('no_compatible', b);
+    $i('pvbpGo').innerHTML =
+        '<div class="pvbp-head">' + logo(b) + '<div class="pvbp-head-tx"><h3>' + n + '</h3><span class="pvbp-head-u">Todavía no se conecta solo</span></div></div>'
+      + '<p class="pvbp-nota">Agrega tus posiciones a mano y Portiv las analiza igual. Si compras o vendes, las actualizas tú.</p>'
+      + '<div class="pvbp-sec"><div class="pvbp-sec-h">Cómo funciona</div><ol class="pvbp-flow">'
+      + '<li><b>1</b><span><span class="pvbp-flow-t">Escribe cuánto tienes en total</span><span class="pvbp-flow-d">Tu efectivo más tus inversiones.</span></span></li>'
+      + '<li><b>2</b><span><span class="pvbp-flow-t">Agrega tus acciones</span><span class="pvbp-flow-d">El símbolo y cuántas tienes de cada una.</span></span></li>'
+      + '<li><b>3</b><span><span class="pvbp-flow-t">Mira tu cartera</span><span class="pvbp-flow-d">Los precios se actualizan solos.</span></span></li></ol></div>';
+    var c = $i('pvbpConfirm'); if (c) c.textContent = 'Agregar mis posiciones';
+    setStep('go');
+    enter($i('pvbpGo').querySelectorAll('.pvbp-head, .pvbp-nota, .pvbp-sec'), { delay: 30, step: 50, max: 6 });
+  }
+
   function choose(slug){
+    var no = NOCON.find(function(x){ return x.slug === slug; }); if (no) { chooseManual(no); return; }
     var b = (S.list || []).find(function(x){ return x.slug === slug; }); if (!b) return;
+    // En la pregunta sólo se anota: el muro va después y la conexión, tras pagar.
+    if (S.ask) { finishAsk('compatible', b); return; }
     // IBKR: su guía primero (Query ID + Token). Se cierra la hoja y sigue el camino de siempre.
     if (isIbkr(b)) { close(function(){ try { window._pvIbkrConnect(); } catch(e){} }); return; }
     S.pick = b;
@@ -71475,6 +71562,9 @@ body.dark-theme .pvbp-empty-b button.sec{ background:var(--bp-fill); color:var(-
   function open(opts){
     var ov = $i('pvBrokerPick'); if (!ov) return false;
     S.mode = (opts && opts.mode) || '';
+    S.ask = (opts && opts.ask) || null;
+    ov.classList.toggle('pvbp-ask', !!S.ask);
+    $i('pvbpAlt').hidden = !S.ask;
     S.q = ''; S.pick = null;
     var q = $i('pvbpQ'); if (q) q.value = '';
     var cl = $i('pvbpClear'); if (cl) cl.hidden = true;
@@ -71485,8 +71575,9 @@ body.dark-theme .pvbp-empty-b button.sec{ background:var(--bp-fill); color:var(-
     ov.classList.remove('closing');
     ov.classList.add('open');
     document.body.style.overflow = 'hidden';
+    if (opts && opts.slug) { choose(opts.slug); return true; }   // broker ya dicho → su ficha
     // Lo de dentro entra un pelo después que la hoja, como en el resto de la app.
-    setTimeout(function(){ enter(ov.querySelectorAll('.pvbp-trust, #pvbpList .pvbp-l, #pvbpList .pvbp-card, #pvbpList .pvbp-list'), { delay: 40, step: 26, max: 10 }); }, 60);
+    setTimeout(function(){ enter(ov.querySelectorAll('.pvbp-alt button, .pvbp-trust, #pvbpList .pvbp-l, #pvbpList .pvbp-card, #pvbpList .pvbp-list'), { delay: 40, step: 26, max: 10 }); }, 60);
     return true;
   }
   function close(cb){
@@ -71498,9 +71589,74 @@ body.dark-theme .pvbp-empty-b button.sec{ background:var(--bp-fill); color:var(-
   }
   function go(){
     var b = S.pick; if (!b) return;
+    if (b.nocon) { S.ask = null; close(goManual); return; }
     var mode = S.mode;
     close(function(){ try { window.snapConnect(mode, '', b.slug, { name: b.name }); } catch(e){} });
   }
+
+  // ── «¿Dónde tienes tus inversiones?» ─────────────────────────────────────────────────────
+  // La respuesta vive en el dispositivo (la leen el muro y el paso de después de pagar) y se
+  // guarda en user_feedback para saber qué brokers faltan. Si el guardado falla no pasa nada.
+  function uid(){ return window.__pvUserId || 'local'; }
+  function choice(){ try { return JSON.parse(localStorage.getItem('pv_broker_origen_' + uid()) || 'null'); } catch(e){ return null; } }
+  function answer(kind, b){
+    try { localStorage.setItem('pv_broker_origen_' + uid(), JSON.stringify({ kind: kind, slug: b ? b.slug : '', name: b ? b.name : '' })); } catch(e){}
+    try { window._pvFeedback('broker_origen', '', kind, b ? (b.typed ? b.name : b.slug) : null); } catch(e){}
+  }
+  function finishAsk(kind, b){
+    var cb = S.ask; S.ask = null;
+    answer(kind, b);
+    close(cb);
+  }
+  // Carga a mano: total → editor de posiciones. Al guardar la primera cartera sale el muro
+  // «Tu cartera, analizada a fondo» (una vez, y sólo sin Portiv Pro).
+  function goManual(){
+    try { var q = $i('pqOverlay'); if (q && q.classList.contains('open')) { window._pvPaywallFromQuiz = false; q.classList.remove('open'); } } catch(e){}
+    try { if (!(window._pvSubActive && window._pvSubActive())) sessionStorage.setItem('pv_muro_manual', '1'); } catch(e){}
+    var editor = function(){ try { window._pvManualOnboard({ skipCash: true }); } catch(e){} };
+    try { window._pvAskCash({ force: true, onDone: editor }); } catch(e){ editor(); }
+  }
+  window._pvBrokerChoice = choice;
+  window._pvAskBroker = function(cb){ return open({ ask: cb || function(){} }); };
+  window._pvBrokerWallOrigin = function(){
+    var c = choice(); return !c ? 'quiz' : ({ compatible:'quizbroker', no_compatible:'manual', no_invierte:'empezar' })[c.kind] || 'quiz';
+  };
+  window._pvBrokerCta = function(){
+    var c = choice(); return c && (c.kind === 'no_compatible' || c.kind === 'no_invierte') ? 'Ver Portiv Pro →' : 'Conectar mi portafolio →';
+  };
+  // Después de pagar: el broker que ya dijo (sin elegir otra vez), su cartera a mano, o Analizar.
+  window._pvPostPurchase = function(){
+    var c = choice(), quiereBroker = window._pvWallOrigin === 'broker';
+    var fuera = function(){ try { if (window._pvConnectingOverlay) window._pvConnectingOverlay(false); } catch(e){} };
+    if (c && c.kind === 'compatible') {
+      var b = (S.list || CAT.map(fromCat)).find(function(x){ return x.slug === c.slug; });
+      if (b) { fuera(); open({ slug: c.slug }); return; }
+    }
+    if (!quiereBroker && c && (c.kind === 'no_compatible' || c.kind === 'no_invierte')) {
+      fuera();
+      var hay = false; try { hay = HOLDINGS.length > 0; } catch(e){}
+      if (c.kind === 'no_compatible' && !hay) { goManual(); return; }
+      try { showTab(c.kind === 'no_compatible' ? 'portfolio' : 'analizar'); } catch(e){}
+      try { showToast('Portiv Pro activado', 'var(--green)'); } catch(e){}
+      return;
+    }
+    window.snapConnect();
+  };
+  try {
+    var _aplicar = window.aiPortApply;
+    if (typeof _aplicar === 'function') window.aiPortApply = function(){
+      var r = _aplicar.apply(this, arguments);
+      try {
+        if (!window._BROKER_APPLYING && sessionStorage.getItem('pv_muro_manual') && HOLDINGS.length) {
+          sessionStorage.removeItem('pv_muro_manual');
+          // Un momento para ver su cartera ya cargada antes de hablarle de Pro.
+          if (!(window._pvSubActive && window._pvSubActive())) setTimeout(function(){ try { window._pvShowPaywall('manual'); } catch(e){} }, 2600);
+        }
+      } catch(e){}
+      return r;
+    };
+  } catch(e){}
+
   function clearQ(focus){
     var qi = $i('pvbpQ'); if (qi) { qi.value = ''; if (focus) qi.focus(); }
     S.q = ''; $i('pvbpClear').hidden = true; paint(true);
@@ -71514,6 +71670,9 @@ body.dark-theme .pvbp-empty-b button.sec{ background:var(--bp-fill); color:var(-
     if (t.hasAttribute('data-f')) { if (t.getAttribute('data-f') !== S.f) { setFilter(t.getAttribute('data-f')); paint(true); } return; }
     var a = t.getAttribute('data-pvbp');
     if (a === 'clear') { clearQ(false); return; }
+    if (a === 'noinvierte') { finishAsk('no_invierte'); return; }
+    if (a === 'prefiereno') { finishAsk('prefiere_no'); return; }
+    if (a === 'otro') { var nm = String(S.q || '').trim().slice(0, 60); if (nm) chooseManual({ slug:'OTRO', name:nm, nocon:true, typed:true, sub:'' }); return; }
     choose(t.getAttribute('data-slug'));
   });
   document.addEventListener('input', function(e){
@@ -71525,13 +71684,18 @@ body.dark-theme .pvbp-empty-b button.sec{ background:var(--bp-fill); color:var(-
   document.addEventListener('keydown', function(e){
     var ov = $i('pvBrokerPick');
     if (e.key !== 'Escape' || !ov || !ov.classList.contains('open')) return;
-    if (S.step === 'go') window._pvBrokerPickBack(); else close();
+    if (S.step === 'go') window._pvBrokerPickBack(); else window._pvBrokerPickClose();
   });
 
   window._pvBrokerPicker = open;
-  window._pvBrokerPickClose = function(){ close(); };
+  window._pvBrokerPickClose = function(){
+    if (!S.ask) { close(); return; }
+    // Cerrar la pregunta no corta el camino. Si ya eligió uno sin conexión, esa respuesta vale.
+    if (S.step === 'go') { var cb = S.ask; S.ask = null; close(cb); } else finishAsk('prefiere_no');
+  };
   window._pvBrokerPickBack = function(){
-    if (S.step !== 'go') { close(); return; }
+    if (S.step !== 'go') { window._pvBrokerPickClose(); return; }
+    S.pick = null;
     setStep('pick');
     enter($i('pvbpList').querySelectorAll('.pvbp-l, .pvbp-card'), { step: 22, max: 10 });
   };
@@ -71544,6 +71708,181 @@ body.dark-theme .pvbp-empty-b button.sec{ background:var(--bp-fill); color:var(-
 })();
 </script>
 <!-- ═══ fin ELIGE TU BROKER ═══ -->
+<!-- ═══ ¿QUÉ PASÓ? — pregunta al cancelar la renovación (24 dic 2026) ═════════════════════════
+     Cancelar ocurre en los ajustes de Apple, fuera de Portiv. Al volver, _pvSubGate ve la fila
+     «canceled» con acceso vigente y llama a _pvCancelAsk: una hoja, UNA vez por suscripción (la
+     fecha de fin es la clave), que se puede cerrar sin contestar. Cada motivo tiene su salida.
+     El aviso push (cancel-ask.ts) la abre con portiv://cancelacion. Tabla: user_feedback. -->
+<div class="as-overlay pvts" id="pvCancelAsk" role="dialog" aria-modal="true" aria-labelledby="pvcaTitle"
+     onclick="if(event.target===event.currentTarget){ try{ window._pvCancelAskClose(); }catch(e){} }">
+  <div class="as-card">
+    <div class="as-broker-header">
+      <div class="pvts-hd">
+        <div class="as-title" id="pvcaTitle">¿Qué pasó?</div>
+        <div class="pvts-sub" id="pvcaSub"></div>
+      </div>
+      <button class="as-close-x" onclick="window._pvCancelAskClose()" aria-label="Cerrar">×</button>
+    </div>
+    <div class="as-body" id="pvcaBody"></div>
+  </div>
+</div>
+<style id="pvCancelAskCss">
+html body #pvCancelAsk{ z-index:12300; --ca-ink:#0b1c30; --ca-mute:#6b7789; --ca-line:#e6eaf1; --ca-fill:#f4f6fa; --ca-card:#fff; }
+/* El aviso amarillo «Tu suscripción está cancelada» flota abajo y tapaba los botones de la hoja. */
+#pvSubBanner{ transition:opacity .28s cubic-bezier(.22,1,.36,1); }
+body:has(#pvCancelAsk.open:not(.closing), #pvBrokerPick.open:not(.closing), #pvAskCash) #pvSubBanner{ opacity:0 !important; pointer-events:none !important; }
+html body #pvCancelAsk > .as-card{ max-width:480px; height:auto !important; min-height:0 !important; }
+html body #pvCancelAsk .as-broker-header{ padding-bottom:16px !important; }
+html body #pvCancelAsk .as-body{ padding-top:4px !important; padding-bottom:calc(24px + env(safe-area-inset-bottom)) !important; }
+.pvca-list{ border:1px solid var(--ca-line); border-radius:16px; overflow:hidden; background:var(--ca-card); }
+.pvca-row{ display:flex; align-items:center; gap:12px; width:100%; min-height:54px; padding:10px 14px; margin:0; border:0; border-top:1px solid var(--ca-line); background:none;
+  text-align:left; cursor:pointer; font:600 15px/1.3 var(--font, system-ui); color:var(--ca-ink); transition:background .15s; }
+.pvca-row:first-child{ border-top:0; }
+.pvca-row:active{ background:var(--ca-fill); }
+.pvca-row span{ flex:1 1 auto; min-width:0; }
+.pvca-row svg{ flex:0 0 16px; width:16px; height:16px; color:#b4bdca; }
+.pvca-msg h4{ margin:0 0 6px; font:700 18px/1.3 var(--font, system-ui); letter-spacing:-.01em; color:var(--ca-ink); }
+.pvca-msg p{ margin:0; font-size:14.5px; line-height:1.55; color:var(--ca-mute); }
+.pvca-msg textarea{ display:block; box-sizing:border-box; width:100%; height:104px; margin-top:12px; padding:12px 14px; resize:none; outline:none; -webkit-appearance:none; appearance:none;
+  border:1px solid var(--ca-line); border-radius:14px; background:var(--ca-fill); color:var(--ca-ink); font:500 16px/1.45 var(--font, system-ui); transition:border-color .2s, background .2s; }
+.pvca-msg textarea:focus{ border-color:var(--ca-ink); background:var(--ca-card); }
+.pvca-b{ display:flex; flex-direction:column; gap:8px; margin-top:18px; }
+.pvca-b button{ min-height:50px; padding:0 18px; border:0; border-radius:14px; background:var(--ca-ink); color:#fff; font:700 15.5px var(--font, system-ui); cursor:pointer; transition:transform .12s, opacity .2s; }
+.pvca-b button:active{ transform:scale(.985); }
+.pvca-b button:disabled{ opacity:.4; }
+.pvca-b button.pvca-2{ background:var(--ca-fill); color:var(--ca-ink); }
+@media (prefers-reduced-motion: reduce){ .pvca-row, .pvca-b button, .pvca-msg textarea{ transition:none !important; } }
+</style>
+<script id="pvCancelAskJs">
+(function(){
+  'use strict';
+  var $i = function(id){ return document.getElementById(id); };
+  var reduce = function(){ try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch(e){ return false; } };
+  var EASE = 'cubic-bezier(.22,1,.36,1)';
+  var A = { ref:'', hasta:'', busy:false, force:0 };
+
+  // Una respuesta del usuario → user_feedback (RLS: sólo la suya). Nunca lanza.
+  window._pvFeedback = async function(kind, ref, answer, detail){
+    try {
+      var sb = window.sbClient, u = window.__pvUserId; if (!sb || !u) return false;
+      var r = await sb.from('user_feedback').upsert({ user_id:u, kind:kind, ref:ref || '', answer:answer, detail:detail ? String(detail).slice(0, 500) : null }, { onConflict:'user_id,kind,ref' });
+      return !(r && r.error);
+    } catch(e){ return false; }
+  };
+
+  function enter(nodes, delay){
+    if (reduce()) return;
+    Array.prototype.forEach.call(nodes || [], function(el, i){
+      try { el.animate([{ opacity:0, transform:'translateY(10px)' }, { opacity:1, transform:'none' }], { duration:300, delay:(delay || 0) + i * 34, easing:EASE, fill:'backwards' }); } catch(e){}
+    });
+  }
+  // Cambia el contenido sin salto: la hoja pasa de su alto actual al nuevo con la misma curva.
+  function swap(html){
+    var b = $i('pvcaBody'), h0 = b.offsetHeight;
+    b.innerHTML = html; b.scrollTop = 0;
+    if (!reduce() && b.animate) {
+      var h1 = b.offsetHeight;
+      if (h0 && Math.abs(h1 - h0) > 2) { try { b.animate([{ height:h0 + 'px', overflow:'hidden' }, { height:h1 + 'px', overflow:'hidden' }], { duration:320, easing:EASE }); } catch(e){} }
+    }
+    enter(b.querySelectorAll('.pvca-msg > *, .pvca-b > *'), 40);
+  }
+  var CHEV = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  var OPTS = [['broker', 'Mi broker no está'], ['olvido', 'No quiero que me cobren por olvido'], ['utilidad', 'No le vi utilidad'], ['precio', 'Es caro'], ['otro', 'Otro motivo']];
+  // «7 de enero», mejor que 07/01/2027.
+  function larga(iso){ try { var d = new Date(iso); return isFinite(d) ? new Intl.DateTimeFormat('es', { day:'numeric', month:'long' }).format(d) : ''; } catch(e){ return ''; } }
+  function hasta(){ return A.hasta ? 'hasta el ' + A.hasta : 'hasta que termine tu periodo'; }
+  function msg(t, p, bs, extra){
+    return '<div class="pvca-msg"><h4>' + t + '</h4><p>' + p + '</p>' + (extra || '') + '</div><div class="pvca-b">'
+      + bs.map(function(b){ return '<button type="button"' + (b[2] ? ' class="pvca-2"' : '') + ' data-ca-go="' + b[0] + '">' + b[1] + '</button>'; }).join('') + '</div>';
+  }
+  function pick(k){
+    if (k !== 'otro') window._pvFeedback('cancelacion', A.ref, k, null);
+    if (k === 'broker') swap(msg('Puedes usar Portiv sin conectarlo', 'Agrega tus posiciones a mano y Portiv las analiza igual. Tienes Portiv Pro ' + hasta() + '.', [['manual', 'Agregar mis posiciones'], ['cerrar', 'Ahora no', 1]]));
+    else if (k === 'olvido') swap(msg('Listo, no se te cobrará nada', 'La renovación ya está cancelada. Puedes seguir usando Portiv Pro ' + hasta() + '.', [['cerrar', 'Seguir en Portiv']]));
+    else if (k === 'utilidad') swap(msg('Gracias por decirlo', 'Antes de irte, prueba con una acción que te interese: resultados, finanzas y noticias en un solo lugar.', [['analizar', 'Analizar una acción'], ['cerrar', 'Ahora no', 1]]));
+    else if (k === 'precio') swap(msg('Gracias por decirlo', 'Lo tendremos en cuenta. Tienes Portiv Pro ' + hasta() + '.', [['cerrar', 'Seguir en Portiv']]));
+    else {
+      swap(msg('Cuéntanos', 'Lo leemos todo.', [['enviar', 'Enviar'], ['cerrar', 'Ahora no', 1]], '<textarea id="pvcaTxt" maxlength="500" placeholder="¿Qué te hizo cancelar?" aria-label="¿Qué te hizo cancelar?"></textarea>'));
+      document.querySelector('#pvCancelAsk [data-ca-go="enviar"]').disabled = true;
+    }
+  }
+  function close(cb){
+    document.body.style.overflow = '';
+    try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch(e){}
+    if (typeof _asCerrar === 'function') { _asCerrar('pvCancelAsk', cb); return; }
+    $i('pvCancelAsk').classList.remove('open', 'closing'); if (cb) cb();
+  }
+  function go(a){
+    if (a === 'enviar') {
+      var t = String(($i('pvcaTxt') || {}).value || '').trim(); if (!t) return;
+      window._pvFeedback('cancelacion', A.ref, 'otro', t);
+      try { document.activeElement.blur(); } catch(e){}
+      swap(msg('Gracias, lo leeremos', 'Tienes Portiv Pro ' + hasta() + '.', [['cerrar', 'Seguir en Portiv']]));
+      return;
+    }
+    close(function(){
+      if (a === 'manual') { try { window._pvManualOnboard({ skipCash: (function(){ try { return HOLDINGS.length > 0; } catch(e){ return false; } })() }); } catch(e){} }
+      if (a === 'analizar') { try { showTab('analizar'); } catch(e){} }
+    });
+  }
+  function show(){
+    $i('pvcaSub').textContent = 'Cancelaste la renovación. Sigues teniendo Pro ' + hasta() + '.';
+    $i('pvcaBody').innerHTML = '<div class="pvca-list">' + OPTS.map(function(o){ return '<button type="button" class="pvca-row" data-ca="' + o[0] + '"><span>' + o[1] + '</span>' + CHEV + '</button>'; }).join('') + '</div>';
+    var ov = $i('pvCancelAsk'); ov.classList.remove('closing'); ov.classList.add('open');
+    document.body.style.overflow = 'hidden';
+    enter(ov.querySelectorAll('.pvca-row'), 90);
+  }
+  // Nada se abre encima de otra cosa: si hay una hoja o el muro, se deja para la próxima vuelta.
+  function ocupado(){
+    return !!document.querySelector('.as-overlay.open, #pqOverlay.open, #portivPaywall.open, #pvProWall, #pvAskCash, #pvPushGate') || document.hidden
+      || !!window._pvGateBusy;
+  }
+  window._pvCancelAsk = async function(expiresAt, fecha){
+    if (A.busy || !expiresAt || !window.__pvUserId || !window.sbClient) return;
+    var u = window.__pvUserId, ref = String(expiresAt).slice(0, 10), key = 'pv_cancel_ask_' + u + '_' + ref;
+    var fz = A.force && Date.now() - A.force < 60000;
+    try { if (!fz && localStorage.getItem(key)) return; } catch(e){}
+    A.busy = true;
+    try {
+      // La fila manda sobre localStorage: cerrar sesión lo vacía y hay quien usa dos aparatos.
+      var r = await window.sbClient.from('user_feedback').select('answer').eq('user_id', u).eq('kind', 'cancelacion').eq('ref', ref).maybeSingle();
+      if (!r || r.error) return;                      // sin respuesta del servidor no se pregunta
+      if (r.data && !(fz && r.data.answer === 'sin_respuesta')) { try { localStorage.setItem(key, '1'); } catch(e){} return; }
+      await new Promise(function(ok){ setTimeout(ok, fz ? 400 : 1200); });
+      if (ocupado() || window.__pvUserId !== u) return;
+      // Queda anotada al MOSTRARSE; si contesta, la respuesta sustituye a «sin_respuesta».
+      if (!(await window._pvFeedback('cancelacion', ref, 'sin_respuesta', null))) return;
+      if (ocupado()) return;
+      try { localStorage.setItem(key, '1'); } catch(e){}
+      A.force = 0; A.ref = ref; A.hasta = larga(expiresAt) || fecha || '';
+      show();
+    } catch(e){} finally { A.busy = false; }
+  };
+  window._pvCancelAskFromPush = function(){
+    A.force = Date.now();
+    var run = function(){ try { window._pvSubGate(); } catch(e){} };
+    // La app puede estar arrancando: se espera a la sesión antes de preguntar por la fila.
+    var n = 0, t = setInterval(function(){
+      if (++n > 40) { clearInterval(t); return; }
+      if (!window._pvAuthReady || !window.__pvUserId) return;
+      clearInterval(t);
+      Promise.resolve(window._pvEntitlementSync ? window._pvEntitlementSync(true) : null).then(run, run);
+    }, 500);
+  };
+  window._pvCancelAskClose = function(){ close(); };
+  // El control del arranque pudo correr antes de leerse este script: se recoge aquí.
+  if (window.__pvCancelAskPend) { var _pend = window.__pvCancelAskPend; window.__pvCancelAskPend = null; window._pvCancelAsk(_pend[0], _pend[1]); }
+  document.addEventListener('click', function(e){
+    var t = e.target && e.target.closest && e.target.closest('#pvCancelAsk [data-ca], #pvCancelAsk [data-ca-go]'); if (!t) return;
+    if (t.hasAttribute('data-ca')) pick(t.getAttribute('data-ca')); else go(t.getAttribute('data-ca-go'));
+  });
+  document.addEventListener('input', function(e){
+    if (e.target && e.target.id === 'pvcaTxt') document.querySelector('#pvCancelAsk [data-ca-go="enviar"]').disabled = !e.target.value.trim();
+  });
+  document.addEventListener('keydown', function(e){ var ov = $i('pvCancelAsk'); if (e.key === 'Escape' && ov && ov.classList.contains('open')) close(); });
+})();
+</script>
+<!-- ═══ fin ¿QUÉ PASÓ? ═══ -->
 <!-- ═══ IBKR · TRAYENDO TUS DATOS (9 nov 2026) ═══════════════════════════════════════════════
      Al volver del portal con el Query ID y el Token, IBKR tarda entre 24 y 48 horas en habilitar
      el acceso la primera vez. Antes el usuario volvía a un portafolio vacío con el aviso genérico
