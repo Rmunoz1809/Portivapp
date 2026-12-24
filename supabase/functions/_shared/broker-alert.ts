@@ -96,6 +96,47 @@ export type HealthResult = {
   }>;
 };
 
+type ListConns = { connections: { listBrokerageAuthorizations: (a: { userId: string; userSecret: string }) => Promise<{ data: unknown }> } };
+
+/**
+ * Apunta en `broker_connections` qué bróker tiene cada conexión (nombre y fechas, nada más).
+ * Las que SnapTrade ya no lista se marcan como terminadas, no se borran. Nunca lanza.
+ */
+export async function rememberBrokers(admin: SupabaseClient, userId: string, conns: any[]): Promise<void> {
+  try {
+    const now = new Date().toISOString();
+    const rows = conns.filter((c) => c?.id).map((c) => ({
+      connection_id: String(c.id), user_id: userId,
+      slug: c?.brokerage?.slug ?? null, name: c?.brokerage?.display_name ?? c?.brokerage?.name ?? null,
+      type: c?.type ?? null, disabled: c?.disabled === true, connected_at: c?.created_date ?? null,
+      last_seen: now, ended_at: null,
+    }));
+    if (rows.length) {
+      const { error } = await admin.from("broker_connections").upsert(rows, { onConflict: "connection_id" });
+      if (error) { console.warn("[broker-alert] no se pudo apuntar el bróker:", error.message); return; }
+    }
+    let q = admin.from("broker_connections").update({ ended_at: now }).eq("user_id", userId).is("ended_at", null);
+    if (rows.length) q = q.not("connection_id", "in", `(${rows.map((r) => `"${r.connection_id}"`).join(",")})`);
+    await q;
+  } catch (e) { console.warn("[broker-alert] rememberBrokers:", String(e).slice(0, 160)); }
+}
+
+/** Lee las conexiones de `userId` en SnapTrade (gratis) y sólo las apunta. Nunca lanza. */
+export async function syncBrokers(admin: SupabaseClient, st: ListConns, userId: string): Promise<boolean> {
+  try {
+    const { data: p } = await admin.from("profiles").select("snaptrade_user_id, snaptrade_user_secret").eq("id", userId).maybeSingle();
+    if (!p?.snaptrade_user_id || !p?.snaptrade_user_secret) return false;
+    const conns = ((await st.connections.listBrokerageAuthorizations({
+      userId: p.snaptrade_user_id, userSecret: p.snaptrade_user_secret,
+    })).data as any[]) ?? [];
+    await rememberBrokers(admin, userId, conns);
+    return true;
+  } catch (e: any) {
+    console.warn("[broker-alert] syncBrokers:", userId, e?.response?.status ?? "", String(e?.message ?? e).slice(0, 120));
+    return false;
+  }
+}
+
 /**
  * Pregunta a SnapTrade por el estado REAL de las conexiones de `userId` (lectura gratuita,
  * no es una sincronización), deja el perfil coherente y avisa si alguna está caída.
@@ -138,6 +179,7 @@ export async function inspectAndAlert(
       return out;
     }
     out.ok = true;
+    await rememberBrokers(admin, userId, conns);
     out.total = conns.length;
     // `type` (read | trade) importa para la DURACIÓN: según la tabla de SnapTrade, una
     // conexión de Schwab de trading caduca en días y una de solo lectura dura años.

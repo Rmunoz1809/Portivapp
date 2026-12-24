@@ -13,7 +13,7 @@
 // Always returns 200 quickly so SnapTrade does not retry.
 
 import { adminClient, isUuid, snaptrade } from "../_shared/snaptrade.ts";
-import { inspectAndAlert, clearBrokerAlert } from "../_shared/broker-alert.ts";
+import { inspectAndAlert, clearBrokerAlert, syncBrokers } from "../_shared/broker-alert.ts";
 
 // ── Verificación de firma: OBLIGATORIA ───────────────────────────────────────
 // Antes se comprobaba un secreto compartido de forma OPCIONAL (`if (WEBHOOK_SECRET)`)
@@ -246,6 +246,11 @@ Deno.serve(async (req) => {
     if (st) for (const id of ids) await inspectAndAlert(admin, st, id);
   } else if (type === "CONNECTION_FIXED" || type === "CONNECTION_UPDATED" || type === "CONNECTION_ADDED") {
     for (const id of ids) await clearBrokerAlert(admin, id);
+    // Qué bróker es: SnapTrade es el único que lo sabe y lo olvida al desconectar.
+    if (type !== "CONNECTION_UPDATED") {
+      try { const st = snaptrade(); for (const id of ids) await syncBrokers(admin, st, id); }
+      catch (e) { console.warn("[snaptrade-webhook] bróker sin apuntar:", String(e).slice(0, 160)); }
+    }
   }
   return ok({ ok: true, type });
 });

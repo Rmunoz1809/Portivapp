@@ -316,6 +316,8 @@ Deno.serve(async (req) => {
 
     // Generate a fresh Connection Portal link (read-only). If the stored secret is
     // stale (auth failure), heal once and retry.
+    const keyBroker = /^(BINANCE|KRAKEN)$/i.test(
+      String(brokerSlug ?? _slugOf(conns.find((c: any) => c?.id === reconnectId)) ?? ""));
     const doLogin = async (withReconnect = !!reconnectId, opts?: { readOnly?: boolean; noBroker?: boolean }) => {
       const l = (await st.authentication.loginSnapTradeUser({
         userId: snapUserId!,
@@ -331,7 +333,9 @@ Deno.serve(async (req) => {
         // comprueba con una conexión IBKR real que esta combinación falla, el arreglo es
         // enviar "read" SÓLO cuando `brokerSlug` sea el de IBKR — nunca cambiar el global.
         // `readOnly` sólo lo activa el reintento de abajo, ante un 400 real del portal.
-        connectionType: opts?.readOnly ? "read" : "trade-if-available",
+        // Binance y Kraken se enlazan con una clave API y la app pide crearla SOLO de lectura:
+        // la conexión se pide igual. SnapTrade declara "read" para los dos en su catálogo.
+        connectionType: opts?.readOnly || keyBroker ? "read" : "trade-if-available",
         // Salta la pantalla de selección y entra directo al flujo de ese broker.
         // `broker` NO se manda junto a `reconnect`: reconectar ya sabe de qué conexión —y por
         // tanto de qué broker— se trata, y mandar los dos es una petición contradictoria que
