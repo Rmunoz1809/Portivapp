@@ -9,7 +9,7 @@
 <!-- Sello de la versión web. SUBIRLO en cada deploy (AAAAMMDD-HHMM): al entrar, la web compara
      el suyo con el publicado (2 KB por Range, sin caché) y, si hay uno más nuevo, se recarga una
      vez. GitHub Pages sirve con max-age=600 y antes se veía la versión vieja hasta 10 min. -->
-<meta name="pv-build" content="20261224-1517">
+<meta name="pv-build" content="20261224-1523">
 <script>
 (function(){
   var h = location.hostname;
@@ -36032,7 +36032,9 @@ async function _pvtFillInto(host, ticker, biz){
   host.innerHTML = `<p class="px-empty">Cargando el comportamiento del precio…</p>`;
 
   const crudas = await _pvtDiariasConReintento(tk, host);
-  if (host.dataset.tk !== tk) return;                      // el usuario ya cambió de acción
+  // El usuario ya cambió de acción, o salió del análisis mientras bajaban las barras: este
+  // host se quedó fuera de la página y pintar aquí fallaba (o pisaba la acción siguiente).
+  if (host.dataset.tk !== tk || !host.isConnected) return;
   const bars = _pvtConPrecioVivo(crudas, tk);
   if (!crudas || !bars || bars.length < 30){
     host.innerHTML = `<p class="px-empty">No se pudo cargar el histórico de precios de ${pvEsc(tk)} para calcular el análisis técnico.</p>`
@@ -36073,9 +36075,10 @@ async function _pvtFillInto(host, ticker, biz){
   const lectura = '';   // llega después: la narrativa es asíncrona y no retrasa el gráfico
   const veredicto = _pvtVeredictoBloque(_pvtVeredictoTec(ind));   // tres líneas antes del gráfico
 
-  // El gráfico va en su propia tarjeta, la primera de la pestaña. Si ese host no existe
-  // (otra superficie que reutilice esta función) todo cae junto en el de siempre.
-  const cvHost = document.getElementById('pvx-cv-host') || host;
+  // El gráfico va en su propia tarjeta, la primera de la pestaña. Solo se pinta si esa
+  // tarjeta es de ESTA acción: nunca las velas de una en la pantalla de otra.
+  const cvHost = document.getElementById('pvx-cv-host');
+  if (!cvHost || (cvHost.dataset.tk || '').toUpperCase() !== tk) return;
   // Rediseño: la línea del día y los periodos van arriba, en una fila; debajo, las velas.
   cvHost.innerHTML = `
     <div class="pvt-top"><div class="pvt-ohlc" id="pvt-ohlc-${pvEsc(tk)}">${_pvtLineaOHLC(bars[bars.length - 1])}</div>
