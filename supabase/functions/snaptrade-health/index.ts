@@ -16,10 +16,11 @@
 //
 // Auth: header `x-cron-secret` == SNAPTRADE_CRON_SECRET (el mismo de snaptrade-cleanup).
 // Body opcional: { "user_id": "<uuid>" } → revisa sólo ese usuario (diagnóstico).
+//                { "brokers_only": true } → sólo apunta los brókers en broker_connections.
 // Deploy: supabase functions deploy snaptrade-health --no-verify-jwt
 
 import { adminClient, snaptrade, isUuid } from "../_shared/snaptrade.ts";
-import { inspectAndAlert, type HealthResult } from "../_shared/broker-alert.ts";
+import { inspectAndAlert, syncBrokers, type HealthResult } from "../_shared/broker-alert.ts";
 
 const CRON_SECRET = Deno.env.get("SNAPTRADE_CRON_SECRET") ?? "";
 // Los rate limits de SnapTrade son por clientId (el proyecto entero): pocas a la vez.
@@ -82,6 +83,14 @@ Deno.serve(async (req) => {
     const ids = ((data ?? []) as { id: string }[]).map((r) => r.id);
 
     const st = snaptrade();
+    // Sólo apuntar qué bróker tiene cada uno (lo pide el panel): sin avisos ni otros cambios.
+    if (body?.brokers_only === true) {
+      let i = 0, read = 0;
+      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, ids.length) }, async () => {
+        while (i < ids.length) if (await syncBrokers(admin, st, ids[i++])) read++;
+      }));
+      return json({ ok: true, brokers_only: true, scanned: ids.length, read, took_ms: Date.now() - startedAt });
+    }
     const results: HealthResult[] = new Array(ids.length);
     let next = 0;
     const worker = async () => {
