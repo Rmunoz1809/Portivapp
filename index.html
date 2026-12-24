@@ -9,7 +9,7 @@
 <!-- Sello de la versión web. SUBIRLO en cada deploy (AAAAMMDD-HHMM): al entrar, la web compara
      el suyo con el publicado (2 KB por Range, sin caché) y, si hay uno más nuevo, se recarga una
      vez. GitHub Pages sirve con max-age=600 y antes se veía la versión vieja hasta 10 min. -->
-<meta name="pv-build" content="20261224-1523">
+<meta name="pv-build" content="20261224-1610">
 <script>
 (function(){
   var h = location.hostname;
@@ -27768,6 +27768,7 @@ function _pvHydrateFromLastQuotes() {
     const map = JSON.parse(raw) || {};
     let hit = 0;
     HOLDINGS.forEach(h => {
+      if (h.noLive) return;   // lo guardado por ticker puede ser de su homónimo (BTC, el ETF)
       const q = map[h.ticker];
       if (!q || !_validPrice(q.price)) return;
       if (!_validPrice(h.price)) h.price = q.price;
@@ -43748,7 +43749,7 @@ async function aiPortApply(){
   // pintaba todas las filas «+$0.00 / +0.00 %», el «Hoy» en cero y el total retrocedía.
   HOLDINGS.forEach(h => {
     const o = _oldH[h.ticker]; if (!o) return;
-    if (!h.dayChgPct) {
+    if (!h.dayChgPct && !(h.noLive && !o.noLive)) {
       if (o._prevClose > 0) h._prevClose = o._prevClose;
       if (typeof o.dayChgPct === 'number' && isFinite(o.dayChgPct)) h.dayChgPct = o.dayChgPct;
     }
@@ -55073,6 +55074,11 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
     // reporta, así que se comprueba contra el saldo de esa misma cuenta.
     var _ceCash={};
     var _accCcys=[];   // moneda base declarada por cada cuenta que trae total
+    var _allExch = false;
+    try{
+      var _ins = window._SNAP_INSTITUTIONS;
+      _allExch = !!(_ins && _ins.length && _ins.every(function(i){ return /^(BINANCE|KRAKEN|COINBASE)$/i.test((i && i.slug) || ''); }));
+    }catch(e){}
     accounts.forEach(function(acc, _ai){
       // Moneda BASE de la cuenta, cuando el broker la reporta. Es el último recurso para
       // una posición o un saldo que llegue sin moneda propia: mejor la de su cuenta que
@@ -55084,6 +55090,10 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
         if(_ac && typeof _ac === 'object') _ac = _ac.code || _ac.iso_code;
         if(typeof _ac === 'string' && _ac) accCcy = _ac.toUpperCase();
       }catch(e){}
+      // Cuenta de un exchange (Binance, Kraken, Coinbase): todo lo que trae es cripto, aunque el
+      // símbolo llegue sin tipo o coincida con una acción (SOL, LINK). Lo dice el servidor; con
+      // una foto guardada de antes se deduce si TODOS los brokers conectados son exchanges.
+      var _accCrypto = !!(acc.account && acc.account.crypto === true) || _allExch;
       var bals = acc.balances || acc.balance || [];
       if(Array.isArray(bals)) bals.forEach(function(b){
         var v = _n(b.cash!=null?b.cash:b.amount);
@@ -55126,7 +55136,7 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
         var avg    = (avgRaw==null || avgRaw==='') ? null : (_n(avgRaw) || null);
         var _ex = _snapExchange(so);
         var row = { ticker:ticker, shares:shares, current_price:price, avg_cost:avg,
-                    market_value:mv, day_change_pct:0, type: _snapAssetType(so, p), currency: ccy,
+                    market_value:mv, day_change_pct:0, type: _accCrypto ? 'crypto' : _snapAssetType(so, p), currency: ccy,
                     _sfx: (_ex && _ex.suffix) || '', _exch: (_ex && _ex.code) || '' };
         // Se aparta, no se decide todavía: sólo es dinero ya contado en el efectivo si el
         // efectivo de SU moneda da para cubrirlo (ver el bloque de confirmación, abajo).
@@ -55260,7 +55270,8 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
       // con un único precio. En una cartera de una sola divisa la clave es equivalente a
       // la de siempre, así que el comportamiento normal no cambia.
       var _aggKey = function(p){
-        return p.ticker + '\u0000' + (p._fxFrom || p.currency || '') + '\u0000' + (p._sfx || '');
+        return p.ticker + '\u0000' + (p._fxFrom || p.currency || '') + '\u0000' + (p._sfx || '')
+             + (p.type === 'crypto' ? '\u0000crypto' : '');   // BTC moneda ≠ BTC, el ETF de Grayscale
       };
       rows.forEach(function(p){
         var _k = _aggKey(p);
@@ -55295,7 +55306,7 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
           // además es el que entiende el buscador. Una plaza de EE. UU. declara sufijo VACÍO
           // y se queda con el símbolo pelado: es suyo. Sólo cuando no hay bolsa ninguna se
           // recurre a la moneda de origen, que al menos separa las dos filas.
-          var _d = a._sfx || '';
+          var _d = a.type === 'crypto' ? '-USD' : (a._sfx || '');
           if(!_d && !a._exch && a._fxFrom) _d = '.' + a._fxFrom;
           if(_d && a.ticker.slice(-_d.length) !== _d) a.ticker = a.ticker + _d;
         }
@@ -55321,7 +55332,9 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
         // el ticker es idéntico. También estropea cualquier fila ya convertida: la
         // cotización de Yahoo llega en dólares y aquí todo está en la moneda de
         // presentación. En esos casos manda el precio del broker, que además es el correcto.
-        a.no_live = (a.currency && a.currency !== 'USD') || !!a._fxFrom || !!a._fxUnresolved;
+        // Cripto: «BTC» y «ETH» a secas son en EE. UU. dos ETF de Grayscale (~22 $ y ~15 $), y el
+        // filtro de saltos no los frena porque su cotización es coherente consigo misma.
+        a.no_live = a.type === 'crypto' || (a.currency && a.currency !== 'USD') || !!a._fxFrom || !!a._fxUnresolved;
         // La moneda de ORIGEN es la que dice en qué plaza cotiza el valor; `currency` ya es la
         // de presentación y no distingue un AAPL de Nueva York de un Airbus de París.
         a.src_ccy = a._fxFrom || a.currency || null;
@@ -71677,7 +71690,7 @@ body.dark-theme .pvbp-empty-b button.pvbp-2{ background:var(--bp-fill); color:va
     if (b.nocon) return '<span class="pvbp-tag">A mano</span>';
     if (b.maintenance) return '<span class="pvbp-tag warn">Mantenimiento</span>';
     if (b.degraded) return '<span class="pvbp-tag warn">Incidencias</span>';
-    if (isIbkr(b)) return '<span class="pvbp-tag">Con guía</span>';
+    if (isIbkr(b) || CLAVE[b.slug]) return '<span class="pvbp-tag">Con guía</span>';
     return '';
   }
 
@@ -71802,6 +71815,29 @@ body.dark-theme .pvbp-empty-b button.pvbp-2{ background:var(--bp-fill); color:va
   var ICON_SHIELD = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5.5c0 4.3-2.9 8.1-7 9.5-4.1-1.4-7-5.2-7-9.5V6l7-3z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8.8 12.2l2.2 2.2 4.3-4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   var ICON_WARN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3l9-16z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 10v4.5M12 17.2v.3" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>';
 
+  // Exchanges que se enlazan con una clave API, no con usuario y contraseña. Cada paso: [título, detalle].
+  var CLAVE = {
+    BINANCE: [
+      ['Abre «Gestión de API» en Binance', 'En la web: Perfil › Cuenta › Gestión de API. En la app: Más › Otros › Gestión de API. Necesitas tener activa la verificación en dos pasos.'],
+      ['Crea una clave generada por el sistema', 'Toca «Crear API», ponle un nombre, por ejemplo Portiv, y confírmala.'],
+      ['Deja solo el permiso de lectura', 'Es «Habilitar lectura» (Enable Reading). No actives operar ni retirar.']
+    ],
+    KRAKEN: [
+      ['Abre los ajustes de API en Kraken', 'En la web: Ajustes (Settings) › API › Crear clave (Add key).'],
+      ['Marca solo permisos de consulta', 'Query Funds, Query open orders & trades, Query closed orders & trades y Query ledger entries.'],
+      ['No marques nada más', 'Deja sin activar crear órdenes, depositar y retirar.']
+    ]
+  };
+  function pasosClave(b){
+    var n = esc(b.name);
+    return CLAVE[b.slug].map(function(p){ return [esc(p[0]), esc(p[1])]; }).concat([
+      ['Copia la clave y el secreto', 'Guarda los dos antes de cerrar: puede que el secreto no se vuelva a mostrar.'],
+      ['Pégalos en la página de conexión', 'Se abre al tocar «Continuar». Al volver a Portiv, tus saldos de ' + n + ' llegan en unos minutos.']
+    ]).map(function(p, i){
+      return '<li><b>' + (i + 1) + '</b><span><span class="pvbp-flow-t">' + p[0] + '</span><span class="pvbp-flow-d">' + p[1] + '</span></span></li>';
+    }).join('');
+  }
+
   // «GBM todavía no se conecta solo»: se dice ANTES de cobrar y se ofrece la carga a mano.
   function chooseManual(b){
     S.pick = b;
@@ -71827,7 +71863,7 @@ body.dark-theme .pvbp-empty-b button.pvbp-2{ background:var(--bp-fill); color:va
     // IBKR: su guía primero (Query ID + Token). Se cierra la hoja y sigue el camino de siempre.
     if (isIbkr(b)) { close(function(){ try { window._pvIbkrConnect(); } catch(e){} }); return; }
     S.pick = b;
-    var n = esc(b.name), cr = b.crypto;
+    var n = esc(b.name), cr = b.crypto, clave = !!CLAVE[b.slug];
     var chips = '<span class="pvbp-chip">' + (cr ? 'Cripto' : 'Bolsa') + '</span>'
       + (b.region && REG[b.region] ? '<span class="pvbp-chip">' + esc(REG[b.region]) + '</span>' : '')
       + (isDemo(b) ? '<span class="pvbp-chip">Práctica</span>' : '')
@@ -71844,12 +71880,12 @@ body.dark-theme .pvbp-empty-b button.pvbp-2{ background:var(--bp-fill); color:va
       + yes.map(function(t){ return '<div>' + ICON_OK + '<span>' + esc(t) + '</span></div>'; }).join('') + '</div></div>'
       + '<div class="pvbp-sec"><div class="pvbp-sec-h">Portiv nunca podrá</div><div class="pvbp-can no">'
       + no.map(function(t){ return '<div>' + ICON_NO + '<span>' + esc(t) + '</span></div>'; }).join('') + '</div></div>'
-      + '<div class="pvbp-sec"><div class="pvbp-sec-h">Cómo funciona</div><ol class="pvbp-flow">'
-      + '<li><b>1</b><span><span class="pvbp-flow-t">Inicia sesión en ' + n + '</span><span class="pvbp-flow-d">Se abre su página oficial. Entras con tu usuario de siempre.</span></span></li>'
+      + '<div class="pvbp-sec"><div class="pvbp-sec-h">' + (clave ? 'Crea tu clave de solo lectura' : 'Cómo funciona') + '</div><ol class="pvbp-flow">'
+      + (clave ? pasosClave(b) : '<li><b>1</b><span><span class="pvbp-flow-t">Inicia sesión en ' + n + '</span><span class="pvbp-flow-d">Se abre su página oficial. Entras con tu usuario de siempre.</span></span></li>'
       + '<li><b>2</b><span><span class="pvbp-flow-t">Autoriza el acceso de solo lectura</span><span class="pvbp-flow-d">' + n + ' te pide confirmar qué compartes. Puedes retirarlo cuando quieras.</span></span></li>'
-      + '<li><b>3</b><span><span class="pvbp-flow-t">Vuelve a Portiv</span><span class="pvbp-flow-d">Tus ' + (cr ? 'saldos' : 'posiciones') + ' llegan en unos minutos y se mantienen al día solas.</span></span></li>'
+      + '<li><b>3</b><span><span class="pvbp-flow-t">Vuelve a Portiv</span><span class="pvbp-flow-d">Tus ' + (cr ? 'saldos' : 'posiciones') + ' llegan en unos minutos y se mantienen al día solas.</span></span></li>')
       + '</ol></div>'
-      + '<div class="pvbp-foot">' + ICON_SHIELD + '<span>La conexión va cifrada y Portiv nunca ve ni guarda tu contraseña. Puedes desconectarla cuando quieras desde Ajustes.</span></div>';
+      + '<div class="pvbp-foot">' + ICON_SHIELD + '<span>' + (clave ? 'Pegas la clave en la página segura de SnapTrade, el servicio que conecta tu cuenta. Portiv no la recibe.' : 'La conexión va cifrada y Portiv nunca ve ni guarda tu contraseña.') + ' Puedes desconectarla cuando quieras desde Ajustes.</span></div>';
     var c = $i('pvbpConfirm'); if (c) c.textContent = String(b.name).length > 14 ? 'Continuar' : 'Continuar a ' + b.name;
     setStep('go');
     enter($i('pvbpGo').querySelectorAll('.pvbp-head, .pvbp-warn, .pvbp-sec, .pvbp-foot'), { delay: 30, step: 50, max: 6 });

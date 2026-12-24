@@ -681,6 +681,13 @@ Deno.serve(async (req) => {
 
     const ai: any = st.accountInformation;
 
+    // Conexiones de un exchange de cripto. El cliente lo necesita para no buscarle a «BTC» el
+    // precio del ETF de Grayscale que en EE. UU. usa ese mismo ticker.
+    const cryptoConns = new Set(conns
+      .filter((c: any) => /crypto/i.test(String(c?.brokerage?.brokerage_type?.name ?? "")) ||
+        /^(BINANCE|KRAKEN|COINBASE)$/i.test(String(c?.brokerage?.slug ?? "")))
+      .map((c: any) => c?.id).filter(Boolean));
+
     // ── Una cuenta que no responde NO es una cuenta vacía ─────────────────────────
     // Los `catch { /* not ready yet */ }` mudos de antes emitían esa cuenta con
     // positions:[] y balances:[]. Con más de una cuenta el resultado pasaba igualmente
@@ -779,6 +786,7 @@ Deno.serve(async (req) => {
         entry: {
           // own: 1 = esta foto ya pasó el filtro de dueños (ver ownCache).
           account: { id: accountId, own: 1,
+                     ...(cryptoConns.has(a?.brokerage_authorization) ? { crypto: true } : {}),
                      ...(total != null
                          ? { balance: { total, ...(typeof totalCcy === "string" && totalCcy ? { currency: totalCcy } : {}) } }
                          : {}) },
