@@ -9,7 +9,7 @@
 <!-- Sello de la versión web. SUBIRLO en cada deploy (AAAAMMDD-HHMM): al entrar, la web compara
      el suyo con el publicado (2 KB por Range, sin caché) y, si hay uno más nuevo, se recarga una
      vez. GitHub Pages sirve con max-age=600 y antes se veía la versión vieja hasta 10 min. -->
-<meta name="pv-build" content="20261224-1825">
+<meta name="pv-build" content="20261224-1832">
 <script>
 (function(){
   var h = location.hostname;
@@ -21634,15 +21634,18 @@ function _pvLogError(ctx, err){
     if (_pvErrCount >= 10) return;                 // máx 10 inserts/min
     var msg = (err && (err.message || err.reason || err)) ? String(err.message || err.reason || err) : String(err);
     msg = msg.slice(0, 500);
-    var sig = ctx + '|' + msg;
-    if (_pvErrSeen[sig] && (now - _pvErrSeen[sig]) < 300000) return;  // dedupe 5 min
-    _pvErrSeen[sig] = now; _pvErrCount++;
-    var sb = window.sbClient; if (!sb) return;
+    // Aviso del navegador, no un fallo: una medida de tamaño se aplaza al fotograma siguiente.
+    if (/^ResizeObserver loop/.test(msg)) return;
     // window.__pvUserId es el uid global real (seteado por cloudLoadAndGate); `session` vive
     // dentro de otro bloque script (IIFE de auth) y normalmente no es visible aquí — se deja
     // como fallback defensivo por si ese scoping cambia.
     var uid = (window.__pvUserId && window.__pvUserId !== 'local') ? window.__pvUserId
             : ((typeof session !== 'undefined' && session && session.user) ? session.user.id : null);
+    if (!uid) return;   // sin sesión la tabla no admite altas: sólo gastaba una petición (401)
+    var sig = ctx + '|' + msg;
+    if (_pvErrSeen[sig] && (now - _pvErrSeen[sig]) < 300000) return;  // dedupe 5 min
+    _pvErrSeen[sig] = now; _pvErrCount++;
+    var sb = window.sbClient; if (!sb) return;
     var stack = (err && err.stack) ? String(err.stack).slice(0, 2000) : null;
     sb.from('client_errors').insert({
       user_id: uid, context: String(ctx).slice(0,200), message: msg, stack: stack,
