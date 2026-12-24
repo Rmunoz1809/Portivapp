@@ -192,9 +192,9 @@ de bloqueo, dentro del límite de caracteres.
 ```bash
 TZ=America/New_York node supabase/functions/_shared/push-tests.mjs        # 23 casos borde y copy
 TZ=America/New_York node supabase/functions/_shared/push-drift-test.mjs   # calendario app vs push
-node supabase/functions/_shared/push-cliente-test.mjs                     # 13 del módulo del cliente
+node supabase/functions/_shared/push-cliente-test.mjs                     # 16 del módulo del cliente
 TZ=America/New_York node supabase/functions/_shared/push-cobertura-test.mjs  # 17570: 10 años × 7 carteras
-TZ=America/New_York node supabase/functions/_shared/push-calendario-test.mjs # feriados y FOMC sin caducidad
+TZ=America/New_York node supabase/functions/_shared/push-calendario-test.mjs # 15: feriados, FOMC y datos macro
 ```
 
 El de **cobertura** defiende la promesa de la §6: que la matutina sale todos los
@@ -204,8 +204,8 @@ el respaldo, ese test lo caza.
 El de **drift** es el importante a largo plazo: el motor del push tiene su propia
 copia del calendario macro (corre en el servidor y no puede importar nada de
 index.html). Ese test corre las dos implementaciones sobre 260 semanas y las
-compara. Si alguien toca `_macroEventsForWeek` en `index.html` y no toca
-`push-rank.js`, el test falla. Si falla, la app y el push están hablando de
+compara. Si alguien toca `_macroEventsForWeek` o `PV_MACRO_OFICIAL` en `index.html`
+y no toca `push-rank.js`, el test falla. Si falla, la app y el push están hablando de
 calendarios distintos.
 
 ## 8 · Lo que NO se construyó, a propósito
@@ -218,10 +218,11 @@ calendarios distintos.
   (este proyecto usa Swift Package Manager; **no existe ningún Podfile**, así que no
   hubo `pod install` que correr).
 
-## 9 · El calendario ya no caduca  (2026-09-22)
+## 9 · El calendario ya no caduca  (2026-09-22, revisado el 2026-12-24)
 
 Dos tablas estaban escritas a mano y vencían. Ninguna requiere ya que nadie teclee
-nada nunca.
+nada. Los **datos macro** sí tienen una tabla que conviene renovar cada otoño (abajo),
+y si nadie la renueva se vuelve a la estimación, no a un hueco.
 
 | Dato | Antes | Ahora |
 |---|---|---|
@@ -241,17 +242,28 @@ cae **sábado no se observa en absoluto** — NYSE abre ese 31 de diciembre y el
 se queda con nueve cierres. `push-calendario-test.mjs` comprueba que el cálculo
 reproduce exactamente las dos listas que estaban escritas a mano.
 
-**FOMC — sincronizado.** Las fechas las decide el Comité, no se calculan, pero la
-Fed las publica en `federalreserve.gov/json/calendar.json`. `fomc-sync` lo lee el
-día 3 de cada mes y llena `fomc_calendar`; `push-morning` la usa y, si la consulta
-falla, cae a `FOMC_2026` — preferimos un FOMC viejo a un calendario sin FOMC.
-La Fed publica el año siguiente a mediados de año, así que 2027 entrará solo.
-Verificado: el parseo reproduce `FOMC_2026` fecha por fecha, incluidas las actas
-(regla fija de tres semanas después del anuncio).
+**FOMC — sincronizado, de dos fuentes de la Fed.** `federalreserve.gov/json/calendar.json`
+trae las fechas y las actas reales, pero solo de los meses próximos: con él solo, 2027 no
+habría entrado nunca. La página `monetarypolicy/fomccalendars.htm` trae completos el año en
+curso y el siguiente. `fomc-sync` lee las dos el día 3 de cada mes: la página manda en los
+años que trae enteros (≥ 6 decisiones) y el JSON pone las actas. Una decisión **futura** que
+la página ya no lista se borra de la tabla (en noviembre de 2026 la Fed movió la de diciembre
+de 2027). `push-morning` usa la tabla; los años que no estén completos, o si la consulta
+falla, salen de `FOMC_RESPALDO` (2026 y 2027). El parseo vive en `_shared/fomc-parse.ts` y
+`push-calendario-test.mjs` lo comprueba contra esas fechas.
+
+**Datos macro — oficiales cuando los hay.** Empleo, IPC, IPP, ventas minoristas, bienes
+duraderos, PCE y PIB se estimaban con un patrón («el IPC, entre el 10 y el 13») que falla
+varios meses al año. `MACRO_OFICIAL` (en `push-rank.js`) y su gemela `PV_MACRO_OFICIAL` (en
+`index.html`) llevan las fechas oficiales de **2027**, sacadas del calendario de la OMB
+(«Principal Federal Economic Indicators») y cotejadas con BEA y Censo. En un mes con fecha
+oficial manda esa; en los demás se estima. **Cada octubre-noviembre sale el del año
+siguiente: añadir 2028 en las dos copias.**
 
 ```bash
 supabase functions deploy fomc-sync --no-verify-jwt   # ya desplegada
 ```
 
 Estado al 2026-09-22: 63 reuniones en la tabla (2017–2026), cron `fomc-sync`
-activo (`0 12 3 * *`). 2027 todavía no está publicado por la Fed; entrará solo.
+activo (`0 12 3 * *`). Las de 2027 entran con la lectura de la página, el 3 de enero;
+hasta entonces las pone `FOMC_RESPALDO`.

@@ -45,6 +45,7 @@ class PortivViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(MetaEventsPlugin())
         bridge?.registerPluginInstance(WebSheetPlugin())
         bridge?.registerPluginInstance(AppReviewPlugin())
+        bridge?.registerPluginInstance(ReportPdfPlugin())
     }
 }
 

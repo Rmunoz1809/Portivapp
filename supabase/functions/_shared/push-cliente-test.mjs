@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-const html = readFileSync('/Users/rafael/Portiv/index.html', 'utf8');
+const html = readFileSync(new URL('../../../index.html', import.meta.url), 'utf8');
 // Se localiza el BLOQUE completo con el mismo barrido que el chequeo de sintaxis:
 // buscar '<script>' hacia atrás falla porque los comentarios del módulo contienen
 // esa misma palabra.
@@ -19,15 +19,18 @@ let ok = 0, fail = 0;
 const t = (n, c, x = '') => c ? (ok++, console.log('  ✓', n)) : (fail++, console.log('  ✗', n, x));
 
 // ── Dobles ──
+const hojas = [];
 const llamadas = { rpc: [], upsert: [], showTab: [], drawer: [] };
 const el = () => ({ children: [], textContent: '', scrollIntoView(){ this._scrolled = true; },
-                    setAttribute(){}, appendChild(){}, querySelector: () => el(),
+                    setAttribute(){}, addEventListener(){}, appendChild(){}, querySelector: () => el(),
                     querySelectorAll: () => [], remove(){}, style:{} });
 const ctx = {
   console, setTimeout, clearTimeout, Intl, Date, JSON, Math, Promise, Array, Object, String, encodeURIComponent, decodeURIComponent,
   HOLDINGS: [ { ticker:'NVDA', qty:10, price:100 }, { ticker:'AAPL', qty:5, price:100 } ],
   showTab: (n) => llamadas.showTab.push(n),
   toggleDrawer: (idx) => llamadas.drawer.push(idx),
+  _pvHoja: (o) => { hojas.push(o); return { el: el(), cerrar(f){ if (f) f(); } }; },
+  _L: (es) => es, showToast(){}, navigator: { userAgent: 'iPhone', maxTouchPoints: 5 }, location: {},
   document: { body: { appendChild(){} }, createElement: () => el(),
               getElementById: () => el(), querySelectorAll: () => [] },
   localStorage: { _d:{}, getItem(k){ return this._d[k] ?? null; }, setItem(k,v){ this._d[k]=v; } },
@@ -81,8 +84,9 @@ P._l['pushNotificationActionPerformed']({ notification: { data: {
   deeplink: 'portiv://posicion/AAPL', titulo_evento: '' } } });
 await new Promise(r => setTimeout(r, 450));
 t('posición: abre la pestaña portfolio', llamadas.showTab.includes('portfolio'), JSON.stringify(llamadas.showTab));
-t('posición: abre el drawer del índice correcto (AAPL = 1)',
-  llamadas.drawer.includes(1), JSON.stringify(llamadas.drawer));
+// Desde 484bc59: el aviso del cierre es un resumen; abrir el cajón de operar dejaba al usuario
+// en «registrar un movimiento».
+t('posición: NO abre el cajón de operar', llamadas.drawer.length === 0, JSON.stringify(llamadas.drawer));
 
 llamadas.showTab.length = 0;
 P._l['pushNotificationActionPerformed']({ notification: { data: {
@@ -98,13 +102,21 @@ console.log('\n── pre-permiso ──');
   ctx.HOLDINGS = [];
   API.ofrecerSiToca();                      // cartera vacía → no ofrece, pero NO se atasca
   ctx.HOLDINGS = guardada;
-  let pantalla = 0;
-  const crear = ctx.document.createElement;
-  ctx.document.createElement = () => { pantalla++; return el(); };
+  hojas.length = 0;
   API.ofrecerSiToca();                      // ahora sí hay cartera → pantalla
   await new Promise(r => setTimeout(r, 30));
-  ctx.document.createElement = crear;
-  t('con cartera vacía primero, la pantalla sale igual al llegar posiciones', pantalla > 0);
+  t('con cartera vacía primero, la pantalla sale igual al llegar posiciones', hojas.length === 1 && hojas[0].id === 'pvPushGate', hojas.map(h => h.id).join());
+}
+
+console.log('\n── Ajustes → Notificaciones ──');
+// Según el permiso REAL del teléfono: por pedir → explica y pide; negado → manda a sus ajustes;
+// concedido → los dos interruptores.
+for (const [permiso, hoja] of [['prompt', 'pvPushGate'], ['denied', 'pvPushOff'], ['granted', 'pvPushPrefs']]) {
+  hojas.length = 0;
+  P.checkPermissions = () => Promise.resolve({ receive: permiso });
+  ctx.window._pvAjustesNotificaciones();
+  await new Promise(r => setTimeout(r, 30));
+  t(`${permiso} → ${hoja}`, hojas.length === 1 && hojas[0].id === hoja, hojas.map(h => h.id).join() || 'nada');
 }
 
 console.log('\n── registro del token ──');

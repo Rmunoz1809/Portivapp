@@ -9,18 +9,20 @@
 import { readFileSync } from 'node:fs';
 import { macroEventsForWeek, mondayOf, iso } from './push-rank.js';
 
-const SRC = '/Users/rafael/Portiv/index.html';
+const SRC = new URL('../../../index.html', import.meta.url);
 const html = readFileSync(SRC, 'utf8');
 
 // ── Extracción por conteo de llaves (nunca por número de línea absoluto) ──
+const ini = html.indexOf('const _PV_FER = {};');          // festivos y fechas oficiales, antes del generador
 const start = html.indexOf('function _macroEventsForWeek(monday) {');
+if (ini < 0 || ini > start) { console.error('✗ no se encontró _pvFeriado / PV_MACRO_OFICIAL en index.html'); process.exit(1); }
 if (start < 0) { console.error('✗ no se encontró _macroEventsForWeek en index.html'); process.exit(1); }
 let depth = 0, end = -1;
 for (let i = html.indexOf('{', start); i < html.length; i++) {
   if (html[i] === '{') depth++;
   else if (html[i] === '}') { depth--; if (depth === 0) { end = i + 1; break; } }
 }
-const fnSrc = html.slice(start, end);
+const fnSrc = html.slice(ini, end);
 
 const _DOW_ES = ['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'];
 const appFn = new Function('_DOW_ES', `${fnSrc}; return _macroEventsForWeek;`)(_DOW_ES);

@@ -43,6 +43,8 @@ export function mondayOf(d: Date): Date;
 export function minutosDe(hora: string): number;
 export interface ReunionFOMC { decision: string; minutes: string }
 export const FOMC_2026: ReunionFOMC[];
+export const FOMC_2027: ReunionFOMC[];
+export const MACRO_OFICIAL: Record<string, string[]>;
 export function macroEventsForWeek(monday: Date, fomc?: ReunionFOMC[]): EventoPush[];
 export function macroEventsForDay(fechaISO: string, fomc?: ReunionFOMC[]): EventoPush[];
 export function eventoDeResultados(o: { ticker: string; fechaISO: string; cuando?: string }): EventoPush;

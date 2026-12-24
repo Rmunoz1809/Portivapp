@@ -14,7 +14,8 @@
 //
 //  Correr:  TZ=America/New_York node supabase/functions/_shared/push-calendario-test.mjs
 // ═══════════════════════════════════════════════════════════════════════════
-import { feriadosNYSE, macroEventsForDay, FOMC_2026, iso, fromISO } from './push-rank.js';
+import { feriadosNYSE, macroEventsForDay, macroEventsForWeek, mondayOf, FOMC_2026, FOMC_2027, MACRO_OFICIAL, iso, fromISO } from './push-rank.js';
+import { reunionesDeHtml } from './fomc-parse.ts';
 
 let ok = 0, fallos = 0;
 const test = (nombre, fn) => {
@@ -96,6 +97,49 @@ test('un año sin FOMC no rompe el calendario: siguen los demás eventos', () =>
   if (fromISO(jueves).getUTCDay() !== 4) throw new Error('premisa mala: no es jueves');
   if (!macroEventsForDay(jueves).some((e) => e.key === 'CLAIMS'))
     throw new Error('el calendario se quedó vacío sin FOMC');
+});
+
+// Trozo real de fomccalendars.htm (dic-2026), recortado a lo que lee el parser.
+const fila = (mes, dias, nota = '') => `<div class="row fomc-meeting"><div class="fomc-meeting__month col-xs-5"><strong>${mes}</strong></div>`
+  + `<div class="fomc-meeting__date col-xs-4">${dias}</div><div class="fomc-meeting__minutes"><p>${nota}</p></div></div>`;
+const PAGINA = '<h4><a id="1">2027 FOMC Meetings</a></h4>' + [['January','26-27'],['March','16-17*'],['April','27-28'],['June','8-9*'],
+  ['July','27-28'],['September','14-15*'],['October','26-27','Monetary Policy Strategy Meeting'],['November','16-17*']].map((x) => fila(...x)).join('')
+  + '<h4>2023 FOMC Meetings</h4>' + fila('Jan/Feb','31-1') + fila('August','22 (notation vote)');
+test('la página de la Fed: siete decisiones en 2027, sin la reunión de estrategia', () => {
+  const r = reunionesDeHtml(PAGINA);
+  eq(r['2027'], FOMC_2027.map((x) => x.decision));
+  eq(r['2023'], ['2023-02-01'], 'reunión a caballo de dos meses, y sin la votación por escrito');
+  eq(reunionesDeHtml('<html>otra cosa</html>'), {}, 'formato desconocido → vacío, no inventa');
+});
+test('una tabla que sólo trae 2026 se completa con el respaldo de 2027', () => {
+  const n = (f) => macroEventsForDay(f, FOMC_2026).filter((e) => e.key === 'FOMC').length;
+  eq([n('2026-12-09'), n('2027-01-27'), n('2027-10-27')], [1, 1, 0]);
+});
+
+console.log('\n── Datos macro ──');
+const semanas = (desde, n) => Array.from({ length: n }, (_, i) =>
+  macroEventsForWeek(new Date(mondayOf(fromISO(desde)).getTime() + i * 7 * 86400000))).flat();
+test('2027: cada dato sale en su fecha oficial y sólo en ella', () => {
+  const ev = semanas('2027-01-04', 52);
+  for (const k of Object.keys(MACRO_OFICIAL)) {
+    eq(ev.filter((e) => e.key === k).map((e) => e.fecha).sort(), MACRO_OFICIAL[k].filter((f) => f >= '2027'), k);
+  }
+});
+test('ningún dato cae en festivo de NYSE (2025–2035)', () => {
+  const malos = semanas('2025-01-06', 570).filter((e) => !/^FOMC/.test(e.key) && feriadosNYSE(+e.fecha.slice(0, 4)).includes(e.fecha));
+  eq(malos.map((e) => e.id), []);
+});
+test('los mensuales salen una vez al mes, también sin fecha oficial (2028–2035)', () => {
+  const ev = semanas('2028-01-03', 416);
+  for (const k of ['ISM_MFG','ISM_SVC','NFP','ADP','CPI','PPI','RETAIL','CONFBOARD','DURABLE','PCE','MICHIGAN','OPEX']) {
+    const n = {}; ev.filter((e) => e.key === k).forEach((e) => { const m = e.fecha.slice(0, 7); n[m] = (n[m] || 0) + 1; });
+    const dos = Object.entries(n).filter(([, c]) => c > 1).map(([m]) => m);
+    if (dos.length && k !== 'ADP' && k !== 'PPI') throw new Error(`${k} repetido en ${dos.slice(0, 4)}`);
+  }
+});
+test('peticiones de desempleo: jueves, y miércoles cuando el jueves es festivo', () => {
+  eq(macroEventsForDay('2027-11-24').filter((e) => e.key === 'CLAIMS').length, 1);
+  eq(macroEventsForDay('2027-11-25').length, 0);
 });
 
 console.log(fallos === 0 ? `\n✓ ${ok} pasan, 0 fallan` : `\n✗ ${ok} pasan, ${fallos} fallan`);

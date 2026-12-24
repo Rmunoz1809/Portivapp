@@ -79,10 +79,10 @@ export const PENA_PISTA_5D    = 12;
 //  Si alguien toca el calendario en index.html, ese test falla. No lo ignores:
 //  significa que el push y la app estarían mostrando calendarios distintos.
 // ═══════════════════════════════════════════════════════════════════════════
-/* Las fechas oficiales de 2026. NO se borran ni se dejan caducar: son el respaldo
-   de `fomc-sync`, que refresca la tabla `fomc_calendar` desde el propio calendario
-   de la Fed. Si la sincronización falla o el año todavía no está publicado, el
-   motor sigue funcionando con esta lista. */
+/* Las fechas oficiales de 2026 y 2027. NO se borran ni se dejan caducar: son el
+   respaldo de `fomc-sync`, que refresca la tabla `fomc_calendar` desde el propio
+   calendario de la Fed. Si la sincronización falla o la tabla no trae un año
+   completo, el motor sigue funcionando con esta lista. */
 export const FOMC_2026 = [
   { decision: '2026-01-28', minutes: '2026-02-18' },
   { decision: '2026-03-18', minutes: '2026-04-08' },
@@ -93,6 +93,46 @@ export const FOMC_2026 = [
   { decision: '2026-10-28', minutes: '2026-11-18' },
   { decision: '2026-12-09', minutes: '2026-12-30' },
 ];
+/* 2027: comunicado de la Fed del 12-nov-2026. La reunión del 26-27 de octubre es
+   sólo de estrategia —sin decisión de tasas— y la última del año pasó a noviembre. */
+export const FOMC_2027 = [
+  { decision: '2027-01-27', minutes: '2027-02-17' },
+  { decision: '2027-03-17', minutes: '2027-04-07' },
+  { decision: '2027-04-28', minutes: '2027-05-19' },
+  { decision: '2027-06-09', minutes: '2027-06-30' },
+  { decision: '2027-07-28', minutes: '2027-08-18' },
+  { decision: '2027-09-15', minutes: '2027-10-06' },
+  { decision: '2027-11-17', minutes: '2027-12-08' },
+];
+const FOMC_RESPALDO = [...FOMC_2026, ...FOMC_2027];
+/** Las de la tabla; los años que la tabla no trae completos se rellenan con el respaldo. */
+function reunionesFOMC(fomc) {
+  if (!fomc || !fomc.length) return FOMC_RESPALDO;
+  const n = {};
+  for (const x of fomc) { const a = x.decision.slice(0, 4); n[a] = (n[a] || 0) + 1; }
+  return [...fomc, ...FOMC_RESPALDO.filter((x) =>
+    (n[x.decision.slice(0, 4)] || 0) < 6 && !fomc.some((y) => y.decision === x.decision))];
+}
+
+/* Fechas OFICIALES de los datos macro. 2027: OMB, «Principal Federal Economic
+   Indicators for 2027», cotejado con BEA y Censo. En un mes con fecha oficial manda
+   ésta; en los demás se estima con el patrón. Copia gemela de PV_MACRO_OFICIAL en
+   index.html. */
+export const MACRO_OFICIAL = {
+  NFP:     ['2027-01-08','2027-02-05','2027-03-05','2027-04-02','2027-05-07','2027-06-04','2027-07-02','2027-08-06','2027-09-03','2027-10-08','2027-11-05','2027-12-03'],
+  CPI:     ['2027-01-13','2027-02-11','2027-03-10','2027-04-13','2027-05-12','2027-06-10','2027-07-14','2027-08-11','2027-09-14','2027-10-14','2027-11-10','2027-12-10'],
+  PPI:     ['2027-01-14','2027-02-12','2027-03-12','2027-04-14','2027-05-13','2027-06-11','2027-07-15','2027-08-10','2027-09-10','2027-10-15','2027-11-12','2027-12-15'],
+  RETAIL:  ['2027-01-15','2027-02-17','2027-03-16','2027-04-16','2027-05-14','2027-06-16','2027-07-16','2027-08-16','2027-09-16','2027-10-15','2027-11-16','2027-12-15'],
+  DURABLE: ['2027-01-27','2027-02-25','2027-03-25','2027-04-27','2027-05-27','2027-06-25','2027-07-28','2027-08-25','2027-09-27','2027-10-27','2027-11-24','2027-12-22'],
+  PCE:     ['2026-12-23','2027-01-28','2027-02-25','2027-03-31','2027-04-29','2027-05-27','2027-06-25','2027-07-29','2027-08-25','2027-09-30','2027-10-28','2027-11-24','2027-12-22'],
+  GDP:     ['2026-12-23','2027-01-28','2027-02-25','2027-03-31','2027-04-29','2027-05-27','2027-06-25','2027-07-29','2027-08-25','2027-09-30','2027-10-28','2027-11-24','2027-12-22'],
+};
+const cacheFer = new Map();
+const esFeriado = (f) => {
+  const a = +f.slice(0, 4);
+  if (!cacheFer.has(a)) cacheFer.set(a, new Set(feriadosNYSE(a)));
+  return cacheFer.get(a).has(f);
+};
 
 /**
  * Eventos macro de la semana del `monday` dado (UTC).
@@ -113,91 +153,131 @@ export function macroEventsForWeek(monday, fomc) {
   };
   const domOf = (dayIdx) => addDays(monday, dayIdx - 1).getUTCDate();
   const dayInRange = (lo, hi) => {
-    for (let i = 1; i <= 5; i++) { const dm = domOf(i); if (dm >= lo && dm <= hi) return i; }
+    // Lunes dentro del rango cuyo viernes anterior también lo estaba: ya salió la semana pasada.
+    for (let i = 1; i <= 5; i++) { const dm = domOf(i); if (dm >= lo && dm <= hi) return (i === 1 && dm - 3 >= lo) ? null : i; }
     return null;
   };
+  const isoDe = (i) => iso(addDays(monday, i - 1));
+  const cerrado = (i) => esFeriado(isoDe(i));
+  // Un dato que caería en festivo se adelanta al hábil anterior de esa semana (o al siguiente).
+  const habil = (i) => {
+    if (!i) return null;
+    let k = i; while (k >= 1 && cerrado(k)) k--;
+    if (k >= 1) return k;
+    k = i + 1; while (k <= 5 && cerrado(k)) k++;
+    return k <= 5 ? k : null;
+  };
+  // El dayIdx que es el n-ésimo día hábil de su mes, o null.
+  const habilDelMes = (n) => {
+    for (let i = 1; i <= 5; i++) {
+      if (cerrado(i)) continue;
+      const m = isoDe(i).slice(0, 8), hasta = domOf(i);
+      let c = 0;
+      for (let d = 1; d <= hasta; d++) {
+        const x = m + String(d).padStart(2, '0'), wd = fromISO(x).getUTCDay();
+        if (wd >= 1 && wd <= 5 && !esFeriado(x)) c++;
+      }
+      if (c === n) return i;
+    }
+    return null;
+  };
+  // Fecha oficial si cae esta semana; si su mes no tiene oficial, la del patrón.
+  const fecha = (k, patron) => {
+    const of = MACRO_OFICIAL[k] || [];
+    for (let i = 1; i <= 5; i++) if (of.includes(isoDe(i))) return i;
+    return (patron && !of.some((d) => d.slice(0, 7) === isoDe(patron).slice(0, 7))) ? habil(patron) : null;
+  };
   let di;
+  const _nfpDi = fecha('NFP', domOf(5) <= 7 ? 5 : null);
 
-  if ((di = dayInRange(1, 3))) mk(di, 'ISM_MFG',
+  if ((di = habilDelMes(1))) mk(di, 'ISM_MFG',
     'ISM Manufacturing PMI — actividad industrial',
     'ISM manufacturero',
     'Dato de actividad industrial, 10:00 AM ET.',
     ['NVDA','MU','TSM','VOO'], 'medium', '10:00 AM ET');
 
-  if (domOf(3) <= 7) mk(3, 'ADP',
+  if (_nfpDi && (di = habil(3))) mk(di, 'ADP',
     'ADP — Empleo privado (anticipo de las nóminas)',
     'empleo privado ADP',
     'Empleo privado del mes, 8:15 AM ET.',
     ['VOO','NVDA','MSFT','AMZN'], 'medium', '8:15 AM ET');
 
-  if (domOf(3) >= 3 && domOf(3) <= 9) mk(3, 'ISM_SVC',
+  if ((di = habilDelMes(3))) mk(di, 'ISM_SVC',
     'ISM Services PMI — sector servicios',
     'ISM de servicios',
     'Dato del sector servicios, 10:00 AM ET.',
     ['AMZN','MA','AAPL','VOO'], 'medium', '10:00 AM ET');
 
-  if (domOf(5) <= 7) mk(5, 'NFP',
+  if (_nfpDi) mk(_nfpDi, 'NFP',
     'Nóminas no agrícolas (Nonfarm Payrolls) — dato laboral del mes',
     'nóminas no agrícolas',
     'Reporte de empleo del mes, 8:30 AM ET.',
     ['VOO','NVDA','MSFT','AAPL','AMZN'], 'high', '8:30 AM ET');
 
-  const _cpiDi = dayInRange(10, 14);
+  const _cpiDi = fecha('CPI', dayInRange(10, 14));
   if (_cpiDi) mk(_cpiDi, 'CPI',
     'IPC (CPI) — inflación al consumidor',
     'IPC (inflación)',
     'Inflación al consumidor, 8:30 AM ET.',
     ['VOO','NVDA','APP','TSM','MSFT'], 'high', '8:30 AM ET');
 
-  if (_cpiDi && _cpiDi < 5) mk(_cpiDi + 1, 'PPI',
+  if ((di = fecha('PPI', _cpiDi && _cpiDi < 5 ? _cpiDi + 1 : null))) mk(di, 'PPI',
     'IPP (PPI) — inflación al productor',
     'IPP (precios al productor)',
     'Inflación al productor, 8:30 AM ET.',
     ['VOO','NVDA','TSM'], 'medium', '8:30 AM ET');
 
-  if ((di = dayInRange(15, 17))) mk(di, 'RETAIL',
+  if ((di = fecha('RETAIL', dayInRange(15, 17)))) mk(di, 'RETAIL',
     'Ventas minoristas (Retail Sales) — consumo de EE.UU.',
     'ventas minoristas',
     'Ventas minoristas de EE.UU., 8:30 AM ET.',
     ['AMZN','MA','AAPL','VOO'], 'medium', '8:30 AM ET');
 
-  if (domOf(5) >= 8 && domOf(5) <= 14) mk(5, 'MICHIGAN',
+  if (domOf(5) >= 8 && domOf(5) <= 14 && (di = habil(5))) mk(di, 'MICHIGAN',
     'Confianza del consumidor (U. de Michigan, preliminar)',
     'confianza (Michigan)',
     'Encuesta de confianza del consumidor, 10:00 AM ET.',
     ['AMZN','MA','AAPL'], 'low', '10:00 AM ET');
 
-  if (domOf(5) >= 15 && domOf(5) <= 21) mk(5, 'OPEX',
+  if (domOf(5) >= 15 && domOf(5) <= 21 && (di = habil(5))) mk(di, 'OPEX',
     'Vencimiento de opciones (OPEX mensual)',
     'vencimiento de opciones',
     'Vencimiento mensual de opciones, 4:00 PM ET.',
     ['NVDA','APP','AAPL','VOO'], 'medium', '4:00 PM ET');
 
-  if (domOf(2) >= 22) mk(2, 'CONFBOARD',
+  // Conference Board: ÚLTIMO martes del mes (el siguiente ya es del mes que viene).
+  if (addDays(monday, 8).getUTCDate() <= 7 && (di = habil(2))) mk(di, 'CONFBOARD',
     'Confianza del consumidor (Conference Board)',
     'confianza del consumidor',
     'Confianza del consumidor, 10:00 AM ET.',
     ['AMZN','MA','AAPL','VOO'], 'medium', '10:00 AM ET');
 
-  if ((di = dayInRange(24, 27))) mk(di, 'DURABLE',
+  if ((di = fecha('DURABLE', dayInRange(24, 27)))) mk(di, 'DURABLE',
     'Pedidos de bienes duraderos (Durable Goods)',
     'bienes duraderos',
     'Pedidos de bienes duraderos, 8:30 AM ET.',
     ['NVDA','MU','TSM','VOO'], 'medium', '8:30 AM ET');
 
-  // PCE: ÚLTIMO viernes del mes (el BEA publica "Personal Income & Outlays" ese día).
+  // PCE: fecha oficial del BEA; sin ella, el último viernes del mes.
   {
     const fri = addDays(monday, 4);
     const diasDelMes = new Date(Date.UTC(fri.getUTCFullYear(), fri.getUTCMonth() + 1, 0)).getUTCDate();
-    if (fri.getUTCDate() + 7 > diasDelMes) mk(5, 'PCE',
+    if ((di = fecha('PCE', fri.getUTCDate() + 7 > diasDelMes ? 5 : null))) mk(di, 'PCE',
       'PCE subyacente — inflación favorita de la Fed',
       'PCE subyacente',
       'Inflación PCE, la que sigue la Fed. 8:30 AM ET.',
       ['VOO','NVDA','APP','MSFT','TSM'], 'high', '8:30 AM ET');
   }
 
-  // Jobless claims: CADA jueves.
-  mk(4, 'CLAIMS',
+  // PIB: sólo con fecha oficial. Adelantado en ene/abr/jul/oct; el resto son revisiones.
+  if ((di = fecha('GDP', null))) mk(di, 'GDP',
+    'PIB (GDP) — crecimiento de la economía',
+    'PIB de EE.UU.',
+    'Crecimiento de la economía, 8:30 AM ET.',
+    ['VOO','NVDA','MSFT','AMZN'], [1, 4, 7, 10].includes(+isoDe(di).slice(5, 7)) ? 'high' : 'medium', '8:30 AM ET');
+
+  // Jobless claims: CADA jueves (miércoles si el jueves es festivo).
+  if ((di = habil(4))) mk(di, 'CLAIMS',
     'Solicitudes iniciales de desempleo (jobless claims)',
     'solicitudes de desempleo',
     'Solicitudes de desempleo semanales, 8:30 AM ET.',
@@ -208,7 +288,7 @@ export function macroEventsForWeek(monday, fomc) {
     for (let i = 1; i <= 5; i++) if (iso(addDays(monday, i - 1)) === s) return i;
     return null;
   };
-  for (const { decision, minutes } of (fomc && fomc.length ? fomc : FOMC_2026)) {
+  for (const { decision, minutes } of reunionesFOMC(fomc)) {
     let di2;
     if ((di2 = dayIdxForISO(decision))) mk(di2, 'FOMC',
       'Decisión de tasas de la Fed (FOMC) + conferencia de prensa',
