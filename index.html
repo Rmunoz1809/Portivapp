@@ -9,7 +9,7 @@
 <!-- Sello de la versión web. SUBIRLO en cada deploy (AAAAMMDD-HHMM): al entrar, la web compara
      el suyo con el publicado (2 KB por Range, sin caché) y, si hay uno más nuevo, se recarga una
      vez. GitHub Pages sirve con max-age=600 y antes se veía la versión vieja hasta 10 min. -->
-<meta name="pv-build" content="20261224-1901">
+<meta name="pv-build" content="20261224-1908">
 <script>
 (function(){
   var h = location.hostname;
@@ -3397,6 +3397,7 @@ window._ensureChartJs = (function(){
     background: var(--blue-bg); color: var(--blue);
     display: flex; align-items: center; justify-content: center;
   }
+  .search-modal-wait { padding: 8px 10px 12px 62px; font-size: 12.5px; color: #5f6d83; line-height: 1.4; }
   .search-modal-hint-t { font-size: 14.5px; font-weight: 800; color: var(--text); margin-bottom: 4px; }
   .search-modal-hint-s { font-size: 12.5px; color: var(--text3); line-height: 1.55; }
   .search-modal-chips-l {
@@ -4459,7 +4460,7 @@ body.dark-theme .pv-nt { background: rgba(255,255,255,.08); color: #e6ebf2; }
   <div class="search-modal">
     <div class="search-modal-top">
       <svg class="search-modal-icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="9" r="6"/><path d="M14 14 L18 18" stroke-linecap="round"/></svg>
-      <input id="navSearchInput" class="search-modal-input"
+      <input id="navSearchInput" class="search-modal-input" aria-label="Buscar empresa o ticker"
         placeholder="Buscar empresa o ticker…" data-i18n-ph="topbar.searchPh"
         oninput="onNavSearchInput(this.value)"
         onkeydown="onNavSearchKey(event)"
@@ -29366,43 +29367,63 @@ function _hlMark(str, q) {
 }
 
 let _navRemTimer = null;
+// Pinta la lista del buscador: el panel pasa de un alto al otro con la curva de la app y entran
+// sólo las filas nuevas (las que ya estaban no parpadean con cada letra).
+function _navPinta(html) {
+  const c = $('navSearchResults'), antes = c.offsetHeight;
+  const clave = f => f.getAttribute('data-ticker') || f.className;
+  const habia = new Set([...c.children].map(clave));
+  const elegida = _navSelIdx >= 0 && c.children[_navSelIdx] ? clave(c.children[_navSelIdx]) : null;
+  if (c._navAlto) { try { c._navAlto.cancel(); } catch(e){} c._navAlto = null; }
+  c.innerHTML = html;
+  _bindPickDelegation(c, pickNavStock);
+  // La fila elegida con las flechas sigue elegida aunque la lista cambie debajo.
+  _navSelIdx = elegida ? [...c.children].findIndex(f => clave(f) === elegida) : -1;
+  if (_navSelIdx >= 0) c.children[_navSelIdx].classList.add('sel');
+  try {
+    if (!window.PVM || PVM.reduced() || !antes || !c.animate) return;
+    PVM.enter([...c.children].filter(f => !habia.has(clave(f)) && !f.classList.contains('search-modal-hint')), { step: 24, max: 8, rise: 6, dur: 260 });
+    const ahora = c.offsetHeight;
+    if (Math.abs(ahora - antes) < 2) return;
+    c.style.overflowY = 'hidden';
+    const a = c._navAlto = c.animate([{ height: antes + 'px' }, { height: ahora + 'px' }], { duration: 280, easing: PVM.ease });
+    a.onfinish = a.oncancel = () => { if (c._navAlto === a || !c._navAlto) { c.style.overflowY = ''; c._navAlto = null; } };
+  } catch(e){}
+}
 function onNavSearchInput(val) {
   _navSelIdx = -1;
-  const container = $('navSearchResults');
   const q = val.trim();
   if (_navRemTimer) clearTimeout(_navRemTimer);
-  if (!q) {
-    container.innerHTML = _navSearchEmptyHTML();
-    _bindPickDelegation(container, pickNavStock);
-    return;
-  }
+  if (!q) { _navPinta(_navSearchEmptyHTML()); return; }
   const results = _searchStocks(q);
   // Sin resultados nunca es un callejón sin salida: siempre hay una fila para
   // analizar lo escrito tal cual (el ticker puede existir aunque no esté en la lista).
-  const filaAnalizar = `<div class="search-modal-item" data-idx="0" data-ticker="${pvEsc(q.toUpperCase())}">
+  // Va arriba, justo donde saldrá el primer resultado: antes iba debajo del aviso y, si la
+  // búsqueda contestaba cuando el dedo ya bajaba, el panel se encogía, el toque caía fuera y
+  // el buscador se cerraba sin abrir nada.
+  const filaAnalizar = `<div class="search-modal-item" role="button" data-idx="0" data-ticker="${pvEsc(q.toUpperCase())}">
+      <span class="search-modal-lg pv-lg" aria-hidden="true">${pvEsc(q.charAt(0).toUpperCase())}</span>
       <span class="search-modal-tk">${pvEsc(q.toUpperCase())}</span>
       <span class="search-modal-nm">Analizar “${pvEsc(q)}”</span>
     </div>`;
   const pintarVacio = (buscando) => {
-    container.innerHTML = `<div class="search-modal-hint">
+    _navPinta(filaAnalizar + (buscando ? '<div class="search-modal-wait" role="status">Buscando…</div>' : `<div class="search-modal-hint">
       <div class="search-modal-hint-ico">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="8.5" y1="11" x2="13.5" y2="11"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
       </div>
-      <div class="search-modal-hint-t">${buscando ? 'Buscando…' : `Sin resultados para “${pvEsc(q)}”`}</div>
-      <div class="search-modal-hint-s">Prueba con el ticker (AAPL) o con el nombre completo de la empresa.</div>
-    </div>` + filaAnalizar;
-    _bindPickDelegation(container, pickNavStock);
+      <div class="search-modal-hint-t">${navigator.onLine === false ? 'Sin conexión' : `Sin resultados para “${pvEsc(q)}”`}</div>
+      <div class="search-modal-hint-s">${navigator.onLine === false ? 'Revisa tu internet y vuelve a escribir.' : 'Prueba con el ticker (AAPL) o con el nombre completo de la empresa.'}</div>
+    </div>`));
   };
   const pintar = rows => {
-    container.innerHTML = rows.map(([t, n, sec], i) =>
-      `<div class="search-modal-item" data-idx="${i}" data-ticker="${pvEsc(t)}">
+    _navPinta(rows.map(([t, n, sec], i) =>
+      `<div class="search-modal-item" role="button" data-idx="${i}" data-ticker="${pvEsc(t)}">
         <span class="search-modal-lg pv-lg" aria-hidden="true">${pvEsc(String(t).charAt(0))}${_pvLogoImg(t, 'pv-lgi', false)}</span>
         <span class="search-modal-tk">${_hlMark(t, q.toUpperCase())}</span>
         <span class="search-modal-nm">${_hlMark(n, q)}</span>
         ${sec ? `<span class="search-modal-sec">${pvEsc(_secTag(sec))}</span>` : ''}
       </div>`
-    ).join('');
-    _bindPickDelegation(container, pickNavStock);
+    ).join(''));
   };
   if (results.length) pintar(results); else pintarVacio(true);
   _navRemTimer = setTimeout(async () => {
@@ -30895,7 +30916,7 @@ const PV_RETURNS = (function(){
     return (p > 0.05 ? '+' : (p < -0.05 ? '−' : '')) + s + '%';
   };
   const clsPct = v => (typeof v !== 'number' || !isFinite(v)) ? 'pvr-nd' : (v > 0.0005 ? 'pvr-up' : (v < -0.0005 ? 'pvr-dn' : ''));
-  const fmtPx = v => (typeof v === 'number' && isFinite(v)) ? _pvPx(v, 2) : '—';
+  const fmtPx = v => (typeof v === 'number' && isFinite(v)) ? _pvUsPx(v) : '—';
   const esc = s => (typeof pvEsc === 'function') ? pvEsc(String(s == null ? '' : s)) : String(s == null ? '' : s);
   const NOTA_PRECIO = 'Retorno de precio con cierres ajustados por splits, sin dividendos. Fuente: Alpaca (IEX).';
 
