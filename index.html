@@ -9,7 +9,7 @@
 <!-- Sello de la versión web. SUBIRLO en cada deploy (AAAAMMDD-HHMM): al entrar, la web compara
      el suyo con el publicado (2 KB por Range, sin caché) y, si hay uno más nuevo, se recarga una
      vez. GitHub Pages sirve con max-age=600 y antes se veía la versión vieja hasta 10 min. -->
-<meta name="pv-build" content="20261224-1832">
+<meta name="pv-build" content="20261224-1901">
 <script>
 (function(){
   var h = location.hostname;
@@ -8823,7 +8823,8 @@ const _CAT = {
                         return c;
                       } },
   payout:           { campo:'payoutRatioTTM',     dir:-1, lbl:'Payout del dividendo' },
-  flujoCajaAccion:  { campo:'cashFlowPerShareTTM', dir:+1, lbl:'Flujo de caja por acción' },
+  flujoCajaAccion:  { campo:'cashFlowPerShareTTM', dir:+1, lbl:'Flujo de caja por acción',
+    deriva: i => (i && i._otraAccion) ? null : _leer(i, 'cashFlowPerShareTTM') },
   capexCagr5Y:      { campo:'capexCagr5Y',        dir:-1, lbl:'Crecimiento del capex (5 años)' },
   volatilidad:      { campo:'3MonthADReturnStd',  dir:-1, lbl:'Volatilidad (3 meses)' },
 
@@ -9237,19 +9238,21 @@ const _INDUSTRY_RULES = [
   [/utilit|electric power|water suppl|gas distribut/i,      'UTILITY'],
   [/software|internet software|it services|information technolog/i, 'SOFTWARE'],
   [/internet content|interactive media|e-commerce|online|interactive home entertainment/i, 'INTERNET_PLAT'],
-  [/computer|hardware|peripheral|electronic equipment|communications equipment|technology hardware/i, 'HARDWARE'],
+  [/computer|hardware|peripheral|electronic equipment|communications equipment|technology hardware|^communications\b/i, 'HARDWARE'],
   [/telecom|wireless|media|broadcast|publishing|entertainment|advertis|cable/i, 'TELECOM_MEDIOS'],
   [/aerospace|defense/i,                                    'AEROESPACIAL_DEF'],
   [/airline|air transport|trucking|railroad|marine|logistic|freight|delivery/i, 'TRANSPORTE'],
   [/auto|vehicle|tires/i,                                   'AUTOS'],
   [/machinery|industrial conglomerate|building product|construction|engineering|electrical equipment|business services|professional services/i, 'INDUSTRIAL'],
   [/chemical|metal|mining|steel|paper|forest|container|packaging|gold|copper|aluminum/i, 'MATERIALES'],
-  [/beverage|food product|food processing|tobacco|household product|personal product|consumer staple|agricultur/i, 'CONSUMO_BASICO'],
+  [/beverage|food product|food processing|tobacco|household product|personal product|consumer staple|consumer products|agricultur/i, 'CONSUMO_BASICO'],
   [/retail|distributor|grocery|supermarket|department store/i, 'RETAIL'],
-  [/restaurant|apparel|footwear|leisure|hotel|lodging|luxury|textile|casino|travel|consumer discretionary|homebuild/i, 'CONSUMO_DISC'],
+  [/restaurant|apparel|footwear|leisure|hotel|lodging|luxury|textile|casino|travel|consumer discretionary|consumer services|homebuild/i, 'CONSUMO_DISC'],
   [/real estate/i,                                          'REIT'],
 ];
 
+const _SECTOR_A_INDUSTRIA = { 'Tech · Semiconductores':'semiconductor', 'Tech · Hardware':'computer hardware', 'Tech · Software/Cloud':'software',
+  'Tech · Internet/Ads':'internet content', 'Tech · Adtech':'internet content', 'Pagos · Fintech':'payment' };
 function _sectorProfileOf(ticker, info) {
   const t = String(ticker || '').toUpperCase();
   if (info && info.__forceProfile && _SECTOR_PROFILES[info.__forceProfile])
@@ -9259,7 +9262,11 @@ function _sectorProfileOf(ticker, info) {
 
   if (_PROFILE_OVERRIDE[t]) return { id: _PROFILE_OVERRIDE[t], p: _SECTOR_PROFILES[_PROFILE_OVERRIDE[t]] };
 
-  const txt = `${info?.industry || ''} ${info?.sector || ''}`.trim();
+  // El proveedor llama «Technology» a Sandisk, IBM y Autodesk, y «Media» a Pinterest: caían en
+  // «Mercado general» aunque Portafolio ya las clasificaba bien. Manda la lista propia de la app.
+  let propio = '';
+  try { propio = _SECTOR_A_INDUSTRIA[TICKER_SECTOR[t]] || ''; } catch(e){}
+  const txt = propio || `${info?.industry || ''} ${info?.sector || ''}`.trim();
   for (const [re, id] of _INDUSTRY_RULES) {
     if (re.test(txt)) {
       // Un "software" que pierde plata y crece >25% es SaaS de crecimiento, no software maduro.
@@ -11720,8 +11727,9 @@ function renderAll() {
 // a la red (AVGO contaba como «Sin clasificar» hasta que llegaba su ficha: 58 % → 64 %).
 const TICKER_SECTOR = { VOO:'ETF · Índice' };
 [ ['Tech · Semiconductores', 'NVDA MU TSM SNDK AVGO AMD INTC QCOM TXN ASML AMAT LRCX KLAC MRVL ADI MCHP NXPI ON MPWR ARM GFS TER'],
-  ['Tech · Hardware', 'AAPL DELL HPQ HPE SMCI PSTG NTAP WDC STX CSCO ANET MSI IONQ RGTI QBTS'],
-  ['Tech · Software/Cloud', 'MSFT ORCL CRM ADBE NOW INTU PLTR SNOW PANW CRWD ZS FTNT DDOG NET MDB WDAY TEAM SHOP IBM ACN OKTA HUBS ZM DOCU TWLO ADSK CDNS SNPS CRWV NBIS'],
+  ['Tech · Hardware', 'AAPL DELL HPQ HPE SMCI PSTG NTAP WDC STX CSCO ANET MSI IONQ RGTI QBTS LOGI TRMB GRMN SONY'],
+  ['Tech · Software/Cloud', 'MSFT ORCL CRM ADBE NOW INTU PLTR SNOW PANW CRWD ZS FTNT DDOG NET MDB WDAY TEAM SHOP IBM ACN OKTA HUBS ZM DOCU TWLO ADSK CDNS SNPS CRWV NBIS'
+    + ' GEN GDDY VRSN AKAM CTSH EPAM INFY FFIV SOUN U MNDY WIX CYBR CHKP TENB PATH AI BBAI PTC TYL FICO'],
   ['Tech · Internet/Ads', 'GOOGL GOOG META NFLX SPOT PINS SNAP RDDT BIDU'],
   ['Tech · Adtech', 'APP TTD'],
   ['Consumo · Nube', 'AMZN BABA'],
@@ -13212,6 +13220,43 @@ async function _pvFxTabla(){
   })().finally(() => { _pvFxVivo = null; });
   return _pvFxVivo;
 }
+// BOLSA DE ORIGEN (24 dic 2026). De muchos ADR Finnhub contesta con la ficha de su bolsa de
+// origen y lo dice en el símbolo: NVS → NOVN.SW, SQM → SQM-A.SN, HSBC → HSBA.L. Ahí la
+// capitalización y los precios (52 semanas) van en la moneda de ESA bolsa. `currency` es otra
+// cosa: la moneda en que la empresa REPORTA. Al convertir con ella, SQM valía $13.7 billones
+// (pesos chilenos tomados por dólares), CEMEX 20 veces más, y Alibaba —que contesta con su
+// cotización de Nueva York, en dólares, pero reporta en yuanes— siete veces menos. Comprobado en
+// 36 empresas: precio × acciones ÷ capitalización da la razón de cada ADR (HSBC 5, BP 6, BABA 8).
+const _PV_BOLSA = {};
+('EUR:PA AS BR LS IR DE F BE DU HM HA MU SG MC MI HE VI AT TL VS RG|GBP:L|CHF:SW VX|DKK:CO|SEK:ST|NOK:OL|ISK:IC'
+ + '|PLN:WA|CZK:PR|HUF:BD|RON:RO|TRY:IS|ILS:TA|ZAR:JO|SAR:SR|QAR:QA|KWD:KW|AED:DB|EGP:CA|JPY:T|KRW:KS KQ|TWD:TW TWO'
+ + '|HKD:HK|CNY:SS SZ|INR:NS BO|SGD:SI|THB:BK|MYR:KL|IDR:JK|PHP:PS|AUD:AX|NZD:NZ|CAD:TO V CN NE|MXN:MX|BRL:SA'
+ + '|ARS:BA|CLP:SN|COP:BC|PEN:LM').split('|').forEach(g => { const p = g.split(':'); p[1].split(' ').forEach(x => { _PV_BOLSA[x] = p[0]; }); });
+function _pvBolsaCcy(simbolo){
+  const s = String(simbolo || '').toUpperCase(), i = s.lastIndexOf('.');
+  if (i < 1) return 'USD';
+  const suf = s.slice(i + 1);
+  return /^[A-EO]$/.test(suf) ? 'USD' : (_PV_BOLSA[suf] || '?');   // BRK.B, PBR.A, BBD.O: clase de acción, no bolsa
+}
+// Un precio como lo escribe la cabecera: «$1,344.54». Las tarjetas de la ficha decían «$1061.25»
+// en las acciones de más de mil dólares. `corto` quita los centavos a partir de $100.
+function _pvUsPx(v, corto){
+  const n = +v; if (v == null || !isFinite(n)) return '—';
+  const d = corto && Math.abs(n) >= 100 ? 0 : 2;
+  return (n < 0 ? '−' : '') + '$' + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+}
+// Moneda en que la empresa publica sus resultados y su signo: el EPS de TSM llega en dólares
+// taiwaneses y el de Alibaba en yuanes. Vale figura en reales y publica en dólares.
+function _pvCcyRep(tk, info){
+  const t = String(tk || '').toUpperCase();
+  if (t === 'VALE') return 'USD';
+  try { return ((info && info.finCcy) || (_INFO_CACHE[t] && _INFO_CACHE[t].finCcy) || 'USD'); } catch(e){ return 'USD'; }
+}
+function _pvSignoRep(tk, info){
+  const c = _pvCcyRep(tk, info);
+  if (c === 'USD') return '$';
+  try { return _PVTV_SYM[c] || c + ' '; } catch(e){ return c + ' '; }
+}
 // Cuántos USD vale 1 unidad de `ccy` (null si no hay tipo).
 async function _pvUsdPor(ccy){
   let c = String(ccy || 'USD').toUpperCase(), k = 1;
@@ -13228,7 +13273,9 @@ function _pvInfoMonedaVieja(info){
     return px > 0 && sh > 0 && mc > 0 && mc / (px * sh * 1e6) > 3;
   } catch(e){ return false; }
 }
-window._pvInfoCompleto = function(info){ return !!(info && info.__m && typeof info.__m === 'object') && !window._pvInfoClaseMezclada(info) && !_pvInfoMonedaVieja(info) && !_pvInfoSinTipo(info); };
+window._pvInfoCompleto = function(info){ return !!(info && info.__m && typeof info.__m === 'object') && !window._pvInfoClaseMezclada(info) && !_pvInfoMonedaVieja(info) && !_pvInfoSinBolsa(info) && !_pvInfoSinTipo(info); };
+// Info de una empresa extranjera guardada antes de mirar su bolsa de origen: se vuelve a pedir.
+function _pvInfoSinBolsa(info){ return !!(info && info.country && info.country !== 'US' && !info.bolsa); }
 // Info sin perfil guardada antes de saber distinguir un fondo de una empresa: se vuelve a pedir.
 function _pvInfoSinTipo(info){ return !info.sector && !info._sinPerfil && String(info.quoteType || '') !== 'ETF' && !(info.marketCap > 0); }
 const _INFO_LS  = 'portiv_info_cache_v2';   // v2: los v1 se guardaron sin __m (el objeto de métricas crudo de Finnhub que lee el motor sectorial); sin él el análisis cae a las ~20 métricas normalizadas y vuelve a parecer el genérico
@@ -14241,9 +14288,9 @@ const PV_CAL = {
   // ── PINTADO ───────────────────────────────────────────────────────────────────────
   // $0.28, −$0.08; con `ps` (importe por acción ya ajustado por _divClean) admite el medio
   // centavo: $0.115.
-  _usd(v, ps){
+  _usd(v, ps, signo){
     const x = Math.abs(+v || 0), dec = (ps && Math.abs(x * 100 - Math.round(x * 100)) > 1e-6) ? 3 : 2;
-    return (v < 0 ? '−' : '') + '$' + x.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+    return (v < 0 ? '−' : '') + (signo || '$') + x.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec });
   },
   _evHTML(e, hoy){
     const en = getLang() === 'en';
@@ -14252,13 +14299,14 @@ const PV_CAL = {
     const fecha = (e.d === hoy && !done) ? _L('Hoy', 'Today') : (en ? this._mon[mm] + ' ' + dd : dd + ' ' + this._mes[mm]);
     let det, cls = '';
     if (e.t === 'e') {
+      const sg = _pvSignoRep(e.tk);   // el EPS va en la moneda en que reporta la empresa
       if (done) {
         const diff = typeof e.s === 'number' ? e.s : (typeof e.e === 'number' ? e.a - e.e : null);
-        if (diff == null) { det = 'EPS ' + this._usd(e.a); cls = 'fl'; }
+        if (diff == null) { det = 'EPS ' + this._usd(e.a, false, sg); cls = 'fl'; }
         else if (Math.abs(diff) < 0.005) { det = _L('En línea con lo esperado', 'In line with estimates'); cls = 'fl'; }
-        else { det = (diff > 0 ? _L('Superó', 'Beat') + ' +' : _L('Falló', 'Missed') + ' −') + this._usd(Math.abs(diff)); cls = diff > 0 ? 'up' : 'dn'; }
+        else { det = (diff > 0 ? _L('Superó', 'Beat') + ' +' : _L('Falló', 'Missed') + ' −') + this._usd(Math.abs(diff), false, sg); cls = diff > 0 ? 'up' : 'dn'; }
       } else if (e.d < hoy) { det = _L('Resultado pendiente', 'Result pending'); cls = 'fl'; }
-      else det = typeof e.e === 'number' ? _L('EPS estimado ', 'Est. EPS ') + this._usd(e.e) : _L('Sin estimación de EPS', 'No EPS estimate');
+      else det = typeof e.e === 'number' ? _L('EPS estimado ', 'Est. EPS ') + this._usd(e.e, false, sg) : _L('Sin estimación de EPS', 'No EPS estimate');
     } else {
       const you = e.q > 0 ? e.amt * e.q : 0;
       det = this._usd(e.amt, true) + ' ' + _L('por acción', 'per share')
@@ -27821,6 +27869,28 @@ function _pv52Extremo(m, lado, hoy){
   if (!(h > 0)) return v;
   return lado === 'High' ? Math.max(v, h) : Math.min(v, h);
 }
+// Rango de 52 semanas y retornos de la acción que se compra en EE. UU., de sus velas semanales.
+// Para los ADR el proveedor los da de su bolsa de origen: Sanofi decía $53.86 – $102.36 (euros)
+// con la acción a $54.19 y un rango real de $39 – $55; CEMEX, +30 puntos frente al S&P 500 en un
+// año en el que perdió 30.
+async function _pvVelasAdr(ticker){
+  try {
+    const sym = String(ticker || '').toUpperCase(), DIA = 864e5, hace = n => new Date(Date.now() - n * DIA).toISOString().slice(0, 10);
+    const d = await _alpacaFetch(`/v2/stocks/bars?symbols=${encodeURIComponent(sym + ',SPY')}&timeframe=1Week&start=${hace(385)}&limit=200&adjustment=split&feed=iex&sort=asc`, 8000);
+    const serie = t => ((d && d.bars && (d.bars[t] || d.bars[t.replace('.', '/')])) || []).filter(x => x && x.h > 0 && x.l > 0 && x.c > 0);
+    const b = serie(sym), spy = serie('SPY'), dia = x => String(x.t || '').slice(0, 10), anio = b.filter(x => dia(x) >= hace(364));
+    if (anio.length < 4) return null;
+    const hi = anio.reduce((a, x) => x.h > a.h ? x : a), lo = anio.reduce((a, x) => x.l < a.l ? x : a);
+    const r = { '52WeekHigh':hi.h, '52WeekHighDate':dia(hi), '52WeekLow':lo.l, '52WeekLowDate':dia(lo) };
+    // Cierre del viernes más cercano a esa fecha (la vela lleva la fecha del lunes).
+    const ret = (s, hasta) => { let a = null; for (const x of s) { if (Date.parse(x.t) + DIA <= hasta) a = x; else break; }
+      return a ? (s[s.length - 1].c / a.c - 1) * 100 : null; };
+    const pon = (k, rel, hasta) => { const a = ret(b, hasta), m = ret(spy, hasta); r[k] = a; r[rel] = a != null && m != null ? a - m : null; };
+    [13, 26, 52].forEach(n => pon(n + 'WeekPriceReturnDaily', 'priceRelativeToS&P500' + n + 'Week', Date.now() - n * 7 * DIA));
+    pon('yearToDatePriceReturnDaily', 'priceRelativeToS&P500Ytd', Date.UTC(new Date().getUTCFullYear(), 0, 1) - 1);
+    return r;
+  } catch(e){ return null; }
+}
 // Para una `info` ya hecha (caché, snapshot): quita el extremo que se haya salido de la ventana.
 function _pv52Vigente(info){
   try {
@@ -27978,13 +28048,23 @@ async function _apiCallRaw(params, timeoutMs = 15000) {
     const prof = (profile && profile.name)
       ? profile
       : { name: _nomF || ticker, finnhubIndustry: '', country: 'US', shareOutstanding: null, ipo: null, marketCapitalization: 0 };
-    // Cifras totales en la moneda de la acción madre (ADR) → USD (ver _pvUsdPor).
+    // Todo en dólares y de la acción que se compra en EE. UU. (ver _pvBolsaCcy): los totales van
+    // en la moneda de la bolsa que contestó; lo de por empleado, en la que reporta la empresa.
     const m = Object.assign({}, metricsData?.metric || {});
     const finCcy = String((profile && profile.currency) || 'USD').toUpperCase();
-    const usdPor = finCcy === 'USD' ? 1 : await _pvUsdPor(finCcy).catch(() => null);
-    if (usdPor !== 1) ['marketCapitalization', 'enterpriseValue'].forEach(k => {
-      if (typeof m[k] === 'number') m[k] = usdPor ? Math.round(m[k] * usdPor * 100) / 100 : null;
-    });
+    const bolsa = _pvBolsaCcy(profile && profile.ticker), bMet = _pvBolsaCcy(metricsData && metricsData.symbol);
+    const _usd = c => _pvUsdPor(c).catch(() => null);
+    const [usdPor, usdMet, usdRep, r52] = await Promise.all([_usd(bolsa), _usd(bMet), _usd(finCcy), bMet === 'USD' ? null : _pvVelasAdr(ticker)]);
+    const _aUsd = (campos, k) => { if (k !== 1) campos.forEach(f => { if (typeof m[f] === 'number') m[f] = k ? Math.round(m[f] * k * 100) / 100 : null; }); };
+    _aUsd(['marketCapitalization', 'enterpriseValue'], usdMet);
+    _aUsd(['revenueEmployeeTTM', 'revenueEmployeeAnnual', 'netIncomeEmployeeTTM', 'netIncomeEmployeeAnnual'], usdRep);
+    if (bMet !== 'USD') {
+      Object.keys(m).forEach(f => { if (/^\d+Week(High|Low)(Date)?$|PriceReturnDaily$|^priceRelativeToS&P500/.test(f)) m[f] = null; });
+      if (r52) Object.assign(m, r52);
+    }
+    // El BPA de origen (otra moneda y otra cantidad de acciones por título) no es el de esta acción.
+    const otraAccion = bMet !== 'USD' || finCcy !== 'USD';
+    if (otraAccion) Object.keys(m).forEach(f => { if (/^eps/.test(f) && !/Growth|Yoy|Cagr/.test(f)) m[f] = null; });
     const mc = usdPor ? (prof.marketCapitalization || 0) * 1e6 * usdPor : null;
 
     // Consenso analistas: convertir buy/hold/sell counts a escala 1-5 (1=Strong Buy)
@@ -28072,8 +28152,10 @@ async function _apiCallRaw(params, timeoutMs = 15000) {
       // resto, que es justo donde viven las métricas propias de cada sector (P/valor
       // tangible, payout, rotación de inventario, medias de 5 años, fuerza relativa...).
       __m:                 m,
-      // Moneda en que Finnhub dio las cifras de la empresa; marketCap y __m ya van en USD.
+      // Moneda en que reporta la empresa y la de la bolsa que contestó; marketCap y __m ya van en USD.
       finCcy:              finCcy,
+      bolsa:               bolsa,
+      _otraAccion:         otraAccion || undefined,
       // Perfil o métricas que FALLARON (null = la llamada no respondió; un ETF responde vacío,
       // no null). Una `info` parcial sirve para pintar ahora, pero no se guarda en ninguna
       // caché ni sustituye a una completa: se quedaba 12-24 h sin nombre, sector ni métricas.
@@ -30074,8 +30156,8 @@ function _renderProjections(ticker, info) {
           <div style="font-size:10px;color:var(--text3);margin-top:2px">${note}</div>
         </div>
         <div style="text-align:right">
-          <div style="font-size:14px;font-weight:600;color:var(--text)">$${price.toFixed(2)}</div>
-          <div class="${cls}" style="font-size:11px;font-weight:600;margin-top:2px">${sign}$${Math.abs(chg).toFixed(2)} (${_pvPct(chgPct,2)})</div>
+          <div style="font-size:14px;font-weight:600;color:var(--text)">${_pvUsPx(price)}</div>
+          <div class="${cls}" style="font-size:11px;font-weight:600;margin-top:2px">${sign}${_pvUsPx(Math.abs(chg))} (${_pvPct(chgPct,2)})</div>
         </div>
       </div>`;
   };
@@ -30106,7 +30188,7 @@ function _renderProjections(ticker, info) {
     <div style="font-size:11px;color:var(--text3);margin-bottom:6px;line-height:1.6">
       Proyección basada en <strong style="color:var(--text2)">${growthSrc}</strong>
       (${gPct}% anual) + <strong style="color:var(--text2)">${divPct}%</strong> ${divSrc}.
-      Precio actual: <strong style="color:var(--text2)">$${px.toFixed(2)}</strong>.
+      Precio actual: <strong style="color:var(--text2)">${_pvUsPx(px)}</strong>.
     </div>
     ${row('3 meses', p3m, px, `Apreciación ${gPct}%/año ÷ 4 trimestres (precio)`)}
     ${row('6 meses', p6m, px, `Apreciación ${gPct}%/año ÷ 2 (precio)`)}
@@ -30949,14 +31031,14 @@ function _renderResearch(ticker, info, chartData, news, mbOverview) {
       : ((_peF!=null && _peF>0) ? _peF.toFixed(1) : (_peF!=null ? 'Negativo' : '—')));
     const _dv = _etfP ? (_etfP.divY != null ? _etfP.divY : _divF) : _divF;
     _set('rf-divy', (_dv!=null && _dv>0) ? `${(_dv*100).toFixed(2)}%` : (_etfP ? (_etfP.divY === 0 ? 'No reparte' : '—') : 'Sin dividendo'));
-    _set('rf-range', (_loF!=null && _hiF!=null) ? `$${_loF.toFixed(2)} – $${_hiF.toFixed(2)}` : '—');
+    _set('rf-range', (_loF!=null && _hiF!=null) ? `${_pvUsPx(_loF)} – ${_pvUsPx(_hiF)}` : '—');
     // Objetivo de consenso: quinta celda de la tarjeta (antes, un bloque aparte bajo la gráfica).
     { const _tc = document.getElementById('rfc-tgt'), _tv = document.getElementById('rf-tgt');
       const _tp = info.targetMeanPrice, _cp = info.regularMarketPrice;
       if (_tc && _tv) {
         if (_tp && _cp && !_etfP) {
           const _up = (_tp/_cp - 1) * 100;
-          _tv.innerHTML = `$${_tp.toFixed(2)} <span class="ra-mchg ${_up>=0?'pos':'neg'}">${_up>=0?'+':'−'}${Math.abs(_up).toFixed(1)}%</span>`;
+          _tv.innerHTML = `${_pvUsPx(_tp)} <span class="ra-mchg ${_up>=0?'pos':'neg'}">${_up>=0?'+':'−'}${Math.abs(_up).toFixed(1)}%</span>`;
           _tc.style.display = '';
         } else { _tv.textContent = '—'; _tc.style.display = 'none'; }
       } }
@@ -30976,7 +31058,7 @@ function _renderResearch(ticker, info, chartData, news, mbOverview) {
   const tgtPrice = info.targetMeanPrice;
   if (tgtPrice && curPrice) {
     const up = ((tgtPrice/curPrice-1)*100).toFixed(1);
-    $('r-target').innerHTML = `Precio objetivo: <strong>$${tgtPrice.toFixed(2)}</strong> <span class="${up>0?'pos':'neg'}">(${up>0?'+':''}${up}%)</span>`;
+    $('r-target').innerHTML = `Precio objetivo: <strong>${_pvUsPx(tgtPrice)}</strong> <span class="${up>0?'pos':'neg'}">(${up>0?'+':''}${up}%)</span>`;
   } else { $('r-target').textContent = ''; }
 
   // ── Metrics (flat access)
@@ -31001,7 +31083,7 @@ function _renderResearch(ticker, info, chartData, news, mbOverview) {
 
   const pf = v => v!=null ? `${(v*100).toFixed(1)}%` : 'N/A';
   const xf = v => v!=null ? `${v.toFixed(1)}×` : 'N/A';
-  const df = v => v!=null ? `$${v.toFixed(2)}` : 'N/A';
+  const df = v => v!=null ? `${_pvUsPx(v)}` : 'N/A';
   const nf = v => v!=null ? v.toFixed(2) : 'N/A';
 
   const mets = [
@@ -31753,7 +31835,7 @@ function _buildQualAnalysis(ticker, info){
     else            valLabel='Cara';
     valText = (pe>0?`P/E ${pe.toFixed(1)}×`:'En pérdidas') + (fpe!=null?`, adelantado ${fpe.toFixed(1)}×`:'') + '. ';
   } else { valLabel='Datos insuficientes'; valText=''; }
-  if (tgt!=null && px){ const up=((tgt/px-1)*100); valText += `Consenso de ${numA||'—'} analistas: objetivo $${tgt.toFixed(2)} (${up>=0?'+':''}${up.toFixed(0)}%).`; }
+  if (tgt!=null && px){ const up=((tgt/px-1)*100); valText += `Consenso de ${numA||'—'} analistas: objetivo ${_pvUsPx(tgt)} (${up>=0?'+':''}${up.toFixed(0)}%).`; }
 
   // 5) Datos financieros (subconjunto relevante).
   const xf=v=>v!=null?`${v.toFixed(1)}×`:'—', pf=v=>v!=null?`${(v*100).toFixed(1)}%`:'—', nf=v=>v!=null?v.toFixed(2):'—';
@@ -31917,7 +31999,7 @@ function _recentGrowthData(ticker, info){
   // `txt` en vez de `val`: no es un porcentaje ni un dato reportado, es el consenso en dólares.
   if (nextQ) kpis.push({
     label: `EPS esperado · ${nextQ.label}${nextQ.y ? ` '${String(nextQ.y).slice(-2)}` : ''}`,
-    txt:   `$${nextQ.estimate.toFixed(2)}`,
+    txt:   `${_pvSignoRep(ticker, info)}${nextQ.estimate.toFixed(2)}`,
     sub:   nextQ.when ? `consenso para el reporte del ${nextQ.when}` : 'consenso para el próximo reporte',
     est:   true,
   });
@@ -32331,8 +32413,8 @@ function _pvxHealthDims(info){
     const hi = num(info.fiftyTwoWeekHigh), lo = num(info.fiftyTwoWeekLow), px = num(info.regularMarketPrice);
     if (hi > 0 && lo > 0 && hi > lo && px > 0)
       push('Momentum del precio', sc((px - lo) / (hi - lo), 0, 1),
-           `Dónde cotiza dentro de su rango del último año: máximo $${hi.toFixed(2)}, mínimo $${lo.toFixed(2)}`,
-           [`$${px.toFixed(2)}`, `${(px/hi*100).toFixed(0)}% de su máximo`]);
+           `Dónde cotiza dentro de su rango del último año: máximo ${_pvUsPx(hi)}, mínimo ${_pvUsPx(lo)}`,
+           [`${_pvUsPx(px)}`, `${(px/hi*100).toFixed(0)}% de su máximo`]);
   }
   return out.length ? out : null;
 }
@@ -32447,21 +32529,21 @@ function _pvxKeyPoints(info, ex){
   if (px > 0 && hi > 0 && lo > 0 && hi > lo){
     const pos = (px - lo)/(hi - lo);
     if (pos >= .90) g(5.8, 'Cotiza cerca de sus máximos del año',
-      `A $${px.toFixed(2)}, contra un máximo de $${hi.toFixed(2)} y un mínimo de $${lo.toFixed(2)} en el año.`,
+      `A ${_pvUsPx(px)}, contra un máximo de ${_pvUsPx(hi)} y un mínimo de ${_pvUsPx(lo)} en el año.`,
       'Cerca de máximos, casi nadie que tenga la acción está perdiendo dinero, y eso quita presión vendedora. Históricamente las acciones en máximos tienden a seguir subiendo más de lo que la intuición sugiere. También significa que todas las buenas noticias conocidas ya están pagadas: a estos precios el margen de error es menor.');
     else if (pos <= .15) w(6.0, 'Cotiza cerca de sus mínimos del año',
-      `A $${px.toFixed(2)}, contra un máximo de $${hi.toFixed(2)} y un mínimo de $${lo.toFixed(2)}.`,
+      `A ${_pvUsPx(px)}, contra un máximo de ${_pvUsPx(hi)} y un mínimo de ${_pvUsPx(lo)}.`,
       'Estar cerca de mínimos puede ser una oportunidad o una advertencia, y el precio solo no lo distingue. La pregunta útil no es cuánto ha caído, sino si lo que la hizo caer es temporal o permanente. Comparar el precio con lo que valen sus números —la tarjeta de valor razonable— ayuda más que mirar el gráfico.');
   }
   // Lo que dicen los modelos de valor razonable.
   const fv = ex && ex.fairValue;
   if (fv && fv.upPct != null && fv.upPct >= 20)
     g(7.8, `Los modelos de valoración la sitúan un ${fv.upPct.toFixed(0)}% por encima`,
-      `Promedio de ${fv.models.length} modelos: $${fv.avg.toFixed(2)} frente a los $${fv.px.toFixed(2)} de hoy.`,
+      `Promedio de ${fv.models.length} modelos: ${_pvUsPx(fv.avg)} frente a los ${_pvUsPx(fv.px)} de hoy.`,
       'Portiv valora la acción con varios métodos clásicos a la vez —flujo de caja descontado, poder de ganancias, múltiplos justificados— y promedia los que se pueden calcular con datos publicados. Que el promedio quede por encima del precio sugiere que el mercado paga menos de lo que dicen sus números. Ningún modelo acierta solo: lo interesante es cuando varios coinciden.');
   else if (fv && fv.upPct != null && fv.upPct <= -20)
     w(7.6, `Los modelos la sitúan un ${Math.abs(fv.upPct).toFixed(0)}% por debajo`,
-      `Promedio de ${fv.models.length} modelos: $${fv.avg.toFixed(2)} frente a los $${fv.px.toFixed(2)} de hoy.`,
+      `Promedio de ${fv.models.length} modelos: ${_pvUsPx(fv.avg)} frente a los ${_pvUsPx(fv.px)} de hoy.`,
       'El promedio de los modelos queda por debajo del precio: con los números publicados hoy, el mercado está pagando por un futuro mejor del que las cifras actuales justifican. Puede tener razón —los modelos usan el pasado y el mercado descuenta el futuro— pero significa que el precio depende de que ese crecimiento llegue de verdad.');
 
   // Se ordena por RELEVANCIA, no por signo: arriba lo que más debería mover tu lectura
@@ -33288,12 +33370,17 @@ async function _pvtvLoad(tk, stage){
 let _pvtvCur = 'USD';
 const _PVTV_SYM = { USD:'$', EUR:'€', JPY:'¥', GBP:'£', CNY:'¥', CAD:'C$', AUD:'A$', CHF:'CHF ', BRL:'R$', MXN:'MX$', TWD:'NT$', INR:'₹', KRW:'₩', DKK:'kr ', SEK:'kr ' };
 const _pvtvSym = () => _PVTV_SYM[_pvtvCur] || (_pvtvCur + ' ');
-const _PVTV_CURN = { USD:'dólares (USD)', EUR:'euros (EUR)', JPY:'yenes (JPY)', GBP:'libras (GBP)', CNY:'yuanes (CNY)' };
+const _PVTV_CURN = { USD:'dólares (USD)', EUR:'euros (EUR)', JPY:'yenes (JPY)', GBP:'libras (GBP)', CNY:'yuanes (CNY)',
+  TWD:'dólares taiwaneses (TWD)', BRL:'reales (BRL)', MXN:'pesos mexicanos (MXN)', COP:'pesos colombianos (COP)', ARS:'pesos argentinos (ARS)',
+  CLP:'pesos chilenos (CLP)', PEN:'soles (PEN)', CAD:'dólares canadienses (CAD)', AUD:'dólares australianos (AUD)', CHF:'francos suizos (CHF)',
+  DKK:'coronas danesas (DKK)', SEK:'coronas suecas (SEK)', NOK:'coronas noruegas (NOK)', KRW:'wones (KRW)', INR:'rupias (INR)', HKD:'dólares de Hong Kong (HKD)' };
+// Frase para las notas de Resultados cuando la empresa no reporta en dólares.
+function _pvtvNotaMoneda(){ return _pvtvCur === 'USD' ? '' : ` Cifras en ${_PVTV_CURN[_pvtvCur] || _pvtvCur}, la moneda en que reporta la empresa.`; }
 function _pvtvConMoneda(fn){ return function(tk, S, a){ _pvtvCur = (S && S.cur) || 'USD'; try { return fn(tk, S, a); } finally { _pvtvCur = 'USD'; } }; }
 function _pvtvBig(v, noSign){
   if (v == null || !isFinite(v)) return '—';
   const a = Math.abs(v), s = v < 0 ? '−' : '', d = noSign ? '' : _pvtvSym();
-  if (a >= 1e12 && _pvtvCur !== 'USD') return s + d + (a / 1e12).toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' billones';
+  if (a >= 1e12 && _pvtvCur !== 'USD') { const n = (a / 1e12).toLocaleString('en-US', { maximumFractionDigits: 2 }); return s + d + n + (n === '1' ? ' billón' : ' billones'); }
   if (a >= 1e9)  return s + d + (a / 1e9).toLocaleString('en-US', { maximumFractionDigits: a >= 1e12 ? 1 : 2 }) + ' mil M';
   if (a >= 1e6)  return s + d + (a / 1e6).toLocaleString('en-US', { maximumFractionDigits: a >= 1e8 ? 0 : 1 }) + ' M';
   if (a >= 1e3)  return s + d + (a / 1e3).toLocaleString('en-US', { maximumFractionDigits: 1 }) + ' mil';
@@ -33452,7 +33539,7 @@ function _pvtvEarnInicial(tk, a){
     + `<div class="px-card">${st('EPS', 'Ganancia por acción')}${sk}</div>`
     + `<div class="px-card">${st('Ingresos', 'Ventas totales')}${sk}</div>`;
 }
-const _pvtvEarnHtml = _pvtvConMoneda(function(tk, S, a){ _pvtvCur = 'USD'; return _pvtvEarnHtml0(tk, S, a); });
+const _pvtvEarnHtml = _pvtvConMoneda(function(tk, S, a){ _pvtvCur = _pvCcyRep(tk); return _pvtvEarnHtml0(tk, S, a); });
 function _pvtvEarnHtml0(tk, S, a){
   const esc = pvEsc, st = (t, eb, x) => _pvxStitle(t, eb, x);
   const D = _pvtvEarnData(S);
@@ -33469,8 +33556,8 @@ function _pvtvEarnHtml0(tk, S, a){
       <div class="pvtv-kg">
         ${k('Fecha', '≈ ' + esc(_pvtvFecha(nx.date)), hr)}
         ${k('Periodo', esc(`T${nx.quarter} ${nx.year}`), 'trimestre fiscal')}
-        ${k('EPS esperado', typeof nx.epsEstimate === 'number' ? _pvtvEps(nx.epsEstimate) : '—', 'consenso')}
-        ${k('Ingresos esperados', typeof nx.revenueEstimate === 'number' && nx.revenueEstimate > 0 ? _pvtvBig(nx.revenueEstimate) : '—', 'consenso')}
+        ${k('EPS esperado', typeof nx.epsEstimate === 'number' ? _pvtvEps(nx.epsEstimate) : '—', typeof nx.epsEstimate === 'number' ? 'consenso' : 'sin estimación')}
+        ${k('Ingresos esperados', typeof nx.revenueEstimate === 'number' && nx.revenueEstimate > 0 ? _pvtvBig(nx.revenueEstimate) : '—', nx.revenueEstimate > 0 ? 'consenso' : 'sin estimación')}
       </div>
       ${rg.length ? `<div class="pvtv-chips">${rg.map(x => `<span>${esc(_l(x.label))} <b class="${x.val >= 0 ? 'up' : 'dn'}">${x.val >= 0 ? '+' : '−'}${Math.abs(x.val).toFixed(1)}%</b></span>`).join('')}</div>` : ''}
     </div>`;
@@ -33490,7 +33577,7 @@ function _pvtvEarnHtml0(tk, S, a){
         { n:'Estimado', cells:D.epsQ.map(r => _pvtvEps(r.est)) },
         { n:'Sorpresa', cells:D.epsQ.map(r => (!r.fut && r.est != null) ? (_pvtvPct(_pvtvChg(r.act, r.est)) || '—') : '—') },
       ]);
-      hint = 'EPS ajustado que reporta la empresa frente al consenso de los analistas. Las columnas rayadas son previsiones, no resultados.';
+      hint = 'EPS ajustado que reporta la empresa frente al consenso de los analistas. Las columnas rayadas son previsiones, no resultados.' + _pvtvNotaMoneda();
     } else if (aOk){
       _pvtvCur = S.cur || 'USD';      // el anual viene de la SEC, en la moneda del informe
       const A = D.A.filter(x => x.eps != null);
@@ -33512,7 +33599,7 @@ function _pvtvEarnHtml0(tk, S, a){
     const qOk = D.revQ.length > 0, aOk = D.A.some(x => x.rev != null);
     const mode = (_PVTV_UI.rev === 'A' && aOk) || !qOk ? 'A' : 'Q';
     let chart = '', table = '', leg = '', hint = '';
-    _pvtvCur = mode === 'A' ? (S.cur || 'USD') : 'USD';   // trimestral: Finnhub, en dólares
+    _pvtvCur = mode === 'A' ? (S.cur || 'USD') : _pvCcyRep(tk);   // trimestral: Finnhub, en la moneda en que reporta
     if (mode === 'Q'){
       const R = D.revQ;
       chart = _pvtvChart(R.map(r => ({ label:r.label, fut:!!r.fut, vals:[
@@ -33524,7 +33611,7 @@ function _pvtvEarnHtml0(tk, S, a){
         { n:'Estimado', cells:R.map(r => _pvtvBig(r.est)) },
         { n:'Sorpresa', cells:R.map(r => (!r.fut && r.est != null && r.act != null) ? (_pvtvPct(_pvtvChg(r.act, r.est)) || '—') : '—') },
       ]);
-      hint = 'La barra gris es lo que esperaban los analistas antes del reporte. Portiv guarda ese estimado desde noviembre de 2026, así que los trimestres anteriores salen sin él (las cifras reportadas vienen de los 10-Q). Las columnas rayadas son previsiones.'
+      hint = 'La barra gris es lo que esperaban los analistas antes del reporte. Portiv guarda ese estimado desde noviembre de 2026, así que los trimestres anteriores salen sin él (las cifras reportadas vienen de los 10-Q). Las columnas rayadas son previsiones.' + _pvtvNotaMoneda()
            + (S.st < 2 ? ' Cargando más historia…' : '');
     } else if (aOk){
       const A = D.A.filter(x => x.rev != null);
@@ -34201,6 +34288,20 @@ function _pvxEqrCard(a){
   // Las lecturas ya guardadas en la nube pueden traer <cite index="…"> de la búsqueda web.
   const eqr = a.earningsReaction ? _cleanAIDeep(a.earningsReaction) : null;
   if (eqr && (eqr.resumen || (eqr.bueno && eqr.bueno.length) || (eqr.malo && eqr.malo.length))) {
+    const _tkR = String(a.ticker || '').toUpperCase(), _sg = _pvSignoRep(_tkR);
+    const _trim = (() => { try { return (EPS._cache[_tkR].quarters || []).filter(q => q && typeof q.actual === 'number'); } catch(e){ return []; } })();
+    // Lecturas guardadas con el BPA en otra unidad (TSMC: 148.94 por ADR contra un estimado de
+    // 29.24 por acción, «+409 %»): manda el del trimestre, y fuera la frase que lo citaba.
+    const _tr = _trim.find(q => q.date === eqr.earningsKey);
+    let _fuera = '';
+    if (_tr && _tr.actual && typeof eqr.epsActual === 'number' && Math.abs(Math.log(Math.abs(eqr.epsActual / _tr.actual) || 1e-9)) > .4) {
+      _fuera = eqr.epsActual.toFixed(2);
+      eqr.epsActual = _tr.actual;
+      if (typeof _tr.estimate === 'number') eqr.epsEstimate = _tr.estimate;
+      const _e = eqr.epsEstimate;
+      eqr.surprisePct = (typeof _e === 'number' && Math.abs(_e) > .005) ? (eqr.epsActual - _e) / Math.abs(_e) * 100 : null;
+      if (typeof _e === 'number') eqr.beat = eqr.epsActual >= _e;
+    }
     // Día del reporte: solo uno confirmado (EPS.reportedOn). Las lecturas sin `reportDateReal`
     // traen en `reportDate` el cierre del trimestre (ORCL: «30 de septiembre» por el 9 sep): a
     // esas se les busca el día real en el calendario y, si ya no está, van sin fecha.
@@ -34233,11 +34334,28 @@ function _pvxEqrCard(a){
     const _sinHoy = t => String(t).replace(/(^|[.;:]\s+)Hoy,?\s+(las?\s+acci)/g, '$1Tras el reporte, $2')
       .replace(/\s+(?:en la sesión de )?hoy(?=[.,;)]|\s+(?:a|hasta)\s+\$|$)/g, ' tras el reporte')
       .replace(/\bQ([1-4])\b/g, 'T$1');
-    const _clean = arr => (Array.isArray(arr) ? arr : []).filter(x => x != null && String(x).trim()).map(_sinHoy);
+    // Frase a frase: fuera «Hoy cotiza a $406.13» (el precio del día en que se escribió, no el de
+    // hoy) y la del BPA mal leído. En las que no reportan en dólares, el BPA lleva su moneda.
+    const _frases = t => {
+      let x = (String(t).match(/(?:[^.!?]|[.!?](?!\s+[A-ZÁÉÍÓÚÑ¿¡«]|\s*$))+[.!?]*\s*/g) || [String(t)])
+        .filter(f => !/^\s*(?:Hoy|Actualmente),?\s+(?:la acción\s+)?(?:se\s+)?cotiza\b|\bprecio actual (?:en|de) \$\d/i.test(f) && !(_fuera && f.indexOf(_fuera) >= 0)).join('').trim();
+      if (_sg !== '$') _trim.forEach(q => [q.actual, q.estimate].forEach(v => {
+        if (typeof v !== 'number') return;
+        const n = Math.abs(v).toFixed(2), mal = '$' + n;
+        let i = 0;
+        while ((i = x.indexOf(mal, i)) >= 0) {
+          const antes = x.slice(Math.max(0, i - 3), i), sig = x.charAt(i + mal.length);
+          if (/[A-Z]$/.test(antes) || /\d/.test(sig)) { i += mal.length; continue; }   // «US$», «NT$» o un número más largo
+          x = x.slice(0, i) + _sg + x.slice(i + 1); i += _sg.length + n.length;
+        }
+      }));
+      return x;
+    };
+    const _clean = arr => (Array.isArray(arr) ? arr : []).filter(x => x != null && String(x).trim()).map(x => _frases(_sinHoy(x))).filter(Boolean);
     const _bien = _clean(eqr.bueno), _mal = _clean(eqr.malo);
     const _eA = (typeof eqr.epsActual   === 'number' && isFinite(eqr.epsActual))   ? eqr.epsActual   : null;
     const _eE = (typeof eqr.epsEstimate === 'number' && isFinite(eqr.epsEstimate)) ? eqr.epsEstimate : null;
-    const _$ = v => (v < 0 ? '-$' : '$') + Math.abs(v).toFixed(2);
+    const _$ = v => (v < 0 ? '−' : '') + _sg + Math.abs(v).toFixed(2);
     // Sorpresa: la del backend si viene; si no, se calcula, y solo cuando el estimado tiene
     // magnitud suficiente (un estimado ~0 dispara porcentajes absurdos).
     let _sp = (typeof eqr.surprisePct === 'number' && isFinite(eqr.surprisePct)) ? eqr.surprisePct
@@ -34290,7 +34408,7 @@ function _pvxEqrCard(a){
     // al estimado ya está en la tarjeta «EPS» y en la pastilla—. La lectura ocupa todo el ancho y
     // debajo van «Qué salió bien / mal» en paneles como los de «Próximo reporte».
     out += `<div class="px-card px-eqr2">${stitle('Earnings análisis', _eb, _pill)}
-      ${eqr.resumen ? `<p class="px-eqr-p">${esc(_sinHoy(eqr.resumen))}</p>` : ''}
+      ${eqr.resumen ? `<p class="px-eqr-p">${esc(_frases(_sinHoy(eqr.resumen)))}</p>` : ''}
       ${_cols ? `<div class="px-pr">${_cols}</div>` : ''}
       <div class="px-hint">La lectura del trimestre es una conclusión derivada de los datos del reporte oficial, no una recomendación ni una predicción garantizada; se genera una sola vez por trimestre y se comparte entre usuarios.</div></div>`;
   } else {
@@ -34594,8 +34712,8 @@ function _renderQualAnalysis(a, el){
       inner = `<div class="px-fv-top">
           <div>
             <div class="lbl">Valor razonable</div>
-            <div class="num" style="color:${fClr}">$${fv.avg.toFixed(2)}</div>
-            <div class="sub">promedio de ${fv.models.length} modelos · hoy cotiza a $${fv.px.toFixed(2)}</div>
+            <div class="num" style="color:${fClr}">${_pvUsPx(fv.avg)}</div>
+            <div class="sub">promedio de ${fv.models.length} modelos · hoy cotiza a ${_pvUsPx(fv.px)}</div>
           </div>
           <div class="px-fv-up">
             <div class="n" style="color:${fClr}">${pos?'+':'−'}${Math.abs(fv.upPct).toFixed(1)}%</div>
@@ -34607,13 +34725,13 @@ function _renderQualAnalysis(a, el){
             <div class="val" style="font-size:20px;color:${uClr(fv.unc.cls)}">${fv.unc.label}</div>
             <div class="sub">cuánto se contradicen los modelos entre sí</div></div>
           <div class="px-rg-kpi"><div class="lbl">Rango de los modelos</div>
-            <div class="val" style="font-size:20px">$${fv.low.toFixed(2)} – $${fv.high.toFixed(2)}</div>
+            <div class="val" style="font-size:20px">${_pvUsPx(fv.low)} – ${_pvUsPx(fv.high)}</div>
             <div class="sub">del más exigente al más generoso</div></div>
         </div>
         <div class="px-rg-sub">Qué dice cada modelo</div>
         ${fv.models.map(m => { const d = (m.p/fv.px - 1)*100, up = d >= 0;
           return `<div class="px-fvm"><span class="n">${esc(m.n)}</span>
-            <span class="p">$${m.p.toFixed(2)}</span>
+            <span class="p">${_pvUsPx(m.p)}</span>
             <span class="d" style="color:${up?'var(--px-green-text)':'var(--px-red)'}">${up?'+':'−'}${Math.abs(d).toFixed(0)}%</span>
             <span class="note">${esc(_pvaEs(m.note))}</span></div>`; }).join('')}`;
     }
@@ -34637,16 +34755,16 @@ function _renderQualAnalysis(a, el){
       p += `<div class="px-ptr"><div class="px-ptr-h">Rango de objetivos de precio</div>
         <div class="px-ptr-scale">
           <div class="px-ptr-line"></div>
-          <div class="px-ptr-pt low"  style="left:${t.posLow}%"><div class="pl">Mínimo</div><div class="dot"></div><div class="pv">$${t.low.toFixed(0)}</div></div>
-          <div class="px-ptr-pt cur"  style="left:${t.posCur}%"><div class="pl">Hoy</div><div class="dot"></div><div class="pv">$${t.cur.toFixed(0)}</div></div>
-          <div class="px-ptr-pt avg"  style="left:${t.posAvg}%"><div class="pl">Promedio</div><div class="dot"></div><div class="pv">$${t.avg.toFixed(0)}</div></div>
-          <div class="px-ptr-pt high" style="left:${t.posHigh}%"><div class="pl">Máximo</div><div class="dot"></div><div class="pv">$${t.high.toFixed(0)}</div></div>
+          <div class="px-ptr-pt low"  style="left:${t.posLow}%"><div class="pl">Mínimo</div><div class="dot"></div><div class="pv">$${Math.round(t.low).toLocaleString('en-US')}</div></div>
+          <div class="px-ptr-pt cur"  style="left:${t.posCur}%"><div class="pl">Hoy</div><div class="dot"></div><div class="pv">$${Math.round(t.cur).toLocaleString('en-US')}</div></div>
+          <div class="px-ptr-pt avg"  style="left:${t.posAvg}%"><div class="pl">Promedio</div><div class="dot"></div><div class="pv">$${Math.round(t.avg).toLocaleString('en-US')}</div></div>
+          <div class="px-ptr-pt high" style="left:${t.posHigh}%"><div class="pl">Máximo</div><div class="dot"></div><div class="pv">$${Math.round(t.high).toLocaleString('en-US')}</div></div>
         </div>
         <div class="px-ptr-grid">
-          <div class="g low"><span>Mínimo</span><b>$${t.low.toFixed(2)}</b></div>
-          <div class="g cur"><span>Hoy</span><b>$${t.cur.toFixed(2)}</b></div>
-          <div class="g avg"><span>Promedio</span><b>$${t.avg.toFixed(2)}</b></div>
-          <div class="g high"><span>Máximo</span><b>$${t.high.toFixed(2)}</b></div>
+          <div class="g low"><span>Mínimo</span><b>${_pvUsPx(t.low)}</b></div>
+          <div class="g cur"><span>Hoy</span><b>${_pvUsPx(t.cur)}</b></div>
+          <div class="g avg"><span>Promedio</span><b>${_pvUsPx(t.avg)}</b></div>
+          <div class="g high"><span>Máximo</span><b>${_pvUsPx(t.high)}</b></div>
         </div>
         <div class="px-hint">El objetivo promedio implica ${_pvPct(t.avgPct,0)} frente al precio de hoy.</div></div>`;
     }
@@ -34654,7 +34772,7 @@ function _renderQualAnalysis(a, el){
       p += `<div class="px-retbox"><div class="rl">Retorno total esperado anual</div>
         <div class="rn" style="color:${rClr}">${pos?'+':''}${r.totalPct}%</div>
         <div class="rd"><b>${r.gPct}%</b> apreciación + <b>${r.divPct}%</b> dividendos = <b>${r.totalPct}%</b> retorno total <span style="color:var(--px-muted)">(mismo cálculo que el panel de portafolio)</span></div></div>`;
-      if (a.proj){ p += a.proj.map(x=>`<div class="px-proj"><div><div class="pt">${esc(x.label)}</div><div class="ps">${esc(x.note)}</div></div><div class="pr2"><div class="pp">$${x.price.toFixed(2)}</div><div class="pc ${x.chg>=0?'pos':'neg'}">${x.chg>=0?'+':'−'}$${Math.abs(x.chg).toFixed(2)} (${_pvPct(x.chgPct,2)})</div></div></div>`).join(''); }
+      if (a.proj){ p += a.proj.map(x=>`<div class="px-proj"><div><div class="pt">${esc(x.label)}</div><div class="ps">${esc(x.note)}</div></div><div class="pr2"><div class="pp">${_pvUsPx(x.price)}</div><div class="pc ${x.chg>=0?'pos':'neg'}">${x.chg>=0?'+':'−'}${_pvUsPx(Math.abs(x.chg))} (${_pvPct(x.chgPct,2)})</div></div></div>`).join(''); }
       p += `<div class="px-hint">Tasas consistentes con el panel de "Retorno Esperado del Portafolio": el mismo ticker aporta el mismo retorno en ambas vistas.</div>`;
     }
     p += `</div>`;
@@ -35087,10 +35205,11 @@ NO devuelvas ningún campo que no esté en el esquema: nada de lectura de mercad
 Usa las cifras que ya te doy; no las contradigas. Si un dato no lo encuentras, omítelo en vez de inventarlo. Sé concreto y directo, sin relleno ni disclaimers legales.
 El texto se leerá durante todo el trimestre: nunca escribas "hoy", "ayer", "esta semana" ni "esta mañana"; di la fecha o "tras el reporte".`;
   const _n = v => (typeof v === 'number') ? v.toFixed(2) : '—';
+  const _mon = _pvSignoRep(ticker, info), _monN = _pvCcyRep(ticker, info);
   const prompt = `Hoy es ${_pvHoyTexto()}.
 Empresa: ${name} (${ticker})
-Último reporte (datos ya confirmados, NO los busques): ${epsFacts.label || epsFacts.date} — EPS real $${_n(epsFacts.actual)} vs. estimado $${_n(epsFacts.estimate)}${epsFacts.surprisePct != null ? ` (${epsFacts.surprisePct >= 0 ? '+' : ''}${epsFacts.surprisePct.toFixed(1)}% de sorpresa)` : ''}.${epsFacts.reportedOn ? ` Publicado el ${epsFacts.reportedOn}.` : ''}
-Trimestres previos: ${(epsFacts.history||[]).map(q => `${q.label} real $${_n(q.actual)} vs. est. $${_n(q.estimate)}`).join(' · ') || '(sin histórico)'}
+Último reporte (datos ya confirmados, NO los busques): ${epsFacts.label || epsFacts.date} — EPS real ${_mon}${_n(epsFacts.actual)} vs. estimado ${_mon}${_n(epsFacts.estimate)}${_monN === 'USD' ? '' : ` (en ${_monN}, la moneda en que reporta la empresa; no lo llames dólares)`}${epsFacts.surprisePct != null ? ` (${epsFacts.surprisePct >= 0 ? '+' : ''}${epsFacts.surprisePct.toFixed(1)}% de sorpresa)` : ''}.${epsFacts.reportedOn ? ` Publicado el ${epsFacts.reportedOn}.` : ''}
+Trimestres previos: ${(epsFacts.history||[]).map(q => `${q.label} real ${_mon}${_n(q.actual)} vs. est. ${_mon}${_n(q.estimate)}`).join(' · ') || '(sin histórico)'}
 Contexto financiero: ${(typeof _stockFactsForPrompt === 'function' ? (_stockFactsForPrompt(ticker, info) || '') : '') || '(limitado)'}
 
 Haz UNA sola búsqueda en internet (por ejemplo "${ticker} earnings ${epsFacts.label || epsFacts.date} stock reaction guidance") para saber dos cosas: (1) cómo reaccionó el mercado y la acción a este reporte, (2) qué dijo la dirección sobre la guía hacia adelante. Con eso y las cifras de arriba, devuelve el JSON.
@@ -36319,7 +36438,7 @@ function _pvtDibujar(canvas, velas, sma50, sma200, extra){
 
   // Cuadro «Zona de compra» encima de las velas, en el borde izquierdo de la franja.
   if (zonaY){
-    const f$ = v => '$' + (v >= 100 ? v.toFixed(0) : v.toFixed(2));
+    const f$ = v => _pvUsPx(v, true);
     const txt = 'Zona de compra ' + f$(zc.lo) + ' – ' + f$(zc.hi);
     ctx.save();
     ctx.font = '600 10px Manrope, system-ui, sans-serif';
@@ -36637,7 +36756,7 @@ function _pvtZonaCard(tk, z, biz){
   const esc = pvEsc;
   const head = _pvxStitle('Rango de compra');
   const pie  = `<div class="px-hint">El rango sale de dónde el precio ya ha frenado antes —mínimos previos, medias móviles y retrocesos del tramo del año— y se contrasta con el valor razonable del negocio. Precios ajustados por split, no por dividendo. <b>Esto no es una recomendación de compra ni asesoría financiera:</b> es dónde el precio ha frenado antes y qué dice la valoración. La decisión y el tamaño de la posición son tuyos.</div>`;
-  const $ = v => `$${v >= 100 ? v.toFixed(0) : v.toFixed(2)}`;
+  const $ = v => _pvUsPx(v, true);
   // Sin historial suficiente no hay rango que enseñar: la tarjeta no se pinta.
   if (!z) return '';
   const V = { dentro:{l:'El precio está dentro',  c:'pos'},
@@ -36816,7 +36935,7 @@ async function _pvtFillInto(host, ticker, biz){
 function _pvtBloqueLectura(narr, f){
   if (!narr || !narr.texto) return '';
   const esc = pvEsc;
-  const $ = v => '$' + (v >= 100 ? v.toFixed(0) : v.toFixed(2));
+  const $ = v => _pvUsPx(v, true);
   let sello = '';
   const t = Date.parse(narr.generated_at || '');
   if (isFinite(t) && (Date.now() - t) > 10 * 86400000){
@@ -37053,7 +37172,10 @@ function _pvxBioFallback(ticker, info){
     const ind = _pvaSectorEs(info.industry || info.finnhubIndustry || ''), sec = _pvaSectorEs(info.sector || '');
     const tam = mc ? (mc >= 2e11 ? 'una de las grandes' : mc >= 1e10 ? 'una empresa mediana-grande' : mc >= 2e9 ? 'una empresa mediana' : 'una empresa pequeña') : null;
     const F = [];
-    let f1 = `${name} es` + (tam ? ` ${tam}` : ' una empresa') + (ind ? ` de la industria ${ind}` : sec ? ` del sector ${sec}` : '') + (info.country && info.country !== 'United States' ? ` (${info.country})` : '') + (mc && bil(mc) ? `, con un valor en bolsa de ${bil(mc)}` : '') + '.';
+    // País por su nombre: el perfil trae el código («CL», y «US» en las estadounidenses).
+    const pais = (c => { if (!c || c === 'US' || c === 'United States') return '';
+      try { return /^[A-Z]{2}$/.test(c) ? new Intl.DisplayNames(['es'], { type:'region' }).of(c).replace(/^RAE de /, '').replace(/ \(China\)$/, '') : c; } catch(e){ return ''; } })(String(info.country || ''));
+    let f1 = `${name} es` + (tam ? ` ${tam}` : ' una empresa') + (ind ? ` de la industria ${ind}` : sec ? ` del sector ${sec}` : '') + (pais ? ` (${pais})` : '') + (mc && bil(mc) ? `, con un valor en bolsa de ${bil(mc)}` : '') + '.';
     F.push(f1);
     const rev = (mc && ps && ps > 0) ? mc / ps : null;
     if (rev && bil(rev)) F.push(`Vende unos ${bil(rev)} al año` + (rg != null ? `, ${rg >= 0 ? 'creciendo' : 'cayendo'} un ${Math.abs(rg*100).toFixed(0)}% frente al año pasado` : '') + (pm != null ? `, y ${pm >= 0 ? `convierte ${(pm*100).toFixed(0)} de cada 100 en ganancia` : 'todavía pierde dinero'}` : '') + '.');
@@ -37650,7 +37772,7 @@ function _updateChangeDisplay(chgAbs, chgPct, label) {
   const cls = chgAbs >= 0 ? 'pos' : 'neg';
   const sign = chgAbs >= 0 ? '+' : '−';
   const per = _PERIODO_FRASE[label] || label || '';
-  el.innerHTML = `<span class="ra-chg ${cls}">${sign}$${Math.abs(chgAbs).toFixed(2)} (${sign}${Math.abs(chgPct).toFixed(2)}%)${per ? ' ' + per : ''}</span>`;
+  el.innerHTML = `<span class="ra-chg ${cls}">${sign}${_pvUsPx(Math.abs(chgAbs))} (${sign}${Math.abs(chgPct).toFixed(2)}%)${per ? ' ' + per : ''}</span>`;
 }
 
 function _applyChartPeriodChange(chartData, rangeKey) {
@@ -38706,7 +38828,9 @@ WATCHLIST_TICKERS = _wlUna(WATCHLIST_TICKERS);
 try { const _c = JSON.parse(localStorage.getItem('wl_cache') || '{}'); if (_c && typeof _c === 'object' && !Array.isArray(_c)) WATCHLIST_CACHE = _c; } catch(e){}
 // Fichas guardadas con cifras por acción que no cuadran con su precio (BRK-B con las de la clase A
 // antes del 13 nov 2026): se limpian y se marcan vencidas para que _wlInfoEnsure las vuelva a pedir.
-try { Object.keys(WATCHLIST_CACHE).forEach(t => { const c = WATCHLIST_CACHE[t]; if (c && c.info && typeof _pvCorduraMala === 'function' && _pvCorduraMala(c.info)) { _pvCordura(c.info); c.cachedAt = 0; } }); } catch(e){}
+try { Object.keys(WATCHLIST_CACHE).forEach(t => { const c = WATCHLIST_CACHE[t]; if (c && c.info && typeof _pvCorduraMala === 'function' && _pvCorduraMala(c.info)) { _pvCordura(c.info); c.cachedAt = 0; }
+  // Extranjera con la capitalización y el rango en la moneda de su bolsa: se borran y se vuelve a pedir.
+  if (c && c.info && typeof _pvInfoSinBolsa === 'function' && _pvInfoSinBolsa(c.info)) { c.info.marketCap = c.info.fiftyTwoWeekHigh = c.info.fiftyTwoWeekLow = null; c.cachedAt = 0; } }); } catch(e){}
 let _wlRefreshInterval = null;
 let _wlSuggestions     = [];
 
@@ -71494,7 +71618,7 @@ html body .px-kpm.open .box > .x { animation:pvmFade var(--pvm-in) var(--pvm-eas
         P.countTo(s, 1, function(t){
           if (t >= 1) return full;
           var x = prev.abs + (a - prev.abs) * t, y = prev.pct + (p - prev.pct) * t;
-          return sg + '$' + Math.abs(x).toFixed(2) + ' (' + sg + Math.abs(y).toFixed(2) + '%)' + tail;
+          return sg + _pvUsPx(Math.abs(x)) + ' (' + sg + Math.abs(y).toFixed(2) + '%)' + tail;
         }, { from: 0, dur: 450 });
       } else if (prev && prev.tk === tk && !same) {
         P.enter(s, { from: 'fade' });                  // cambió de signo o de periodo: entra, no salta
