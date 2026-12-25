@@ -11,6 +11,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 concurrency:
@@ -41,5 +42,23 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # Mientras Pages siga en «Deploy from a branch», cada push publica además el repo tal cual
+      # («pages build and deployment») y se queda la que termine la ÚLTIMA: el 24 dic 2026 ganó esa
+      # y la web sirvió 5.1 MB sin minificar. Se espera a que acabe para quedar encima; con
+      # Source = "GitHub Actions" esa publicación no existe y el paso sigue de largo.
+      - name: Esperar la publicación automática de la rama
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 50); do
+            s=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&per_page=30" \
+              --jq '[.workflow_runs[] | select(.path | startswith("dynamic/pages"))][0].status // "ninguna"')
+            echo "$i · $s"
+            if [ "$s" = completed ]; then break; fi
+            if [ "$s" = ninguna ] && [ "$i" -ge 5 ]; then break; fi
+            sleep 5
+          done
       - id: deployment
         uses: actions/deploy-pages@v4
