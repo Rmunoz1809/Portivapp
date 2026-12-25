@@ -9,7 +9,7 @@
 <!-- Sello de la versión web. SUBIRLO en cada deploy (AAAAMMDD-HHMM): al entrar, la web compara
      el suyo con el publicado (2 KB por Range, sin caché) y, si hay uno más nuevo, se recarga una
      vez. GitHub Pages sirve con max-age=600 y antes se veía la versión vieja hasta 10 min. -->
-<meta name="pv-build" content="20261224-1932">
+<meta name="pv-build" content="20261225-1445">
 <script>
 (function(){
   var h = location.hostname;
@@ -55821,14 +55821,16 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
     if(!B || !B.open){ window.location.href = url; return; }   // sin plugin Browser → fallback web
     var done=false, _bh=null, _ah=null;
     function _off(h){ try{ Promise.resolve(h).then(function(x){ if(x && x.remove) x.remove(); }); }catch(e){} }
-    function finish(){ if(done) return; done=true;
+    // cerrar: solo al volver por portiv://. Con 'browserFinished' el usuario ya cerró la ventana y
+    // pedir otro close() hace que iOS lo rechace («No active window to close!»).
+    function finish(cerrar){ if(done) return; done=true;
       _off(_bh); _off(_ah);
-      try{ B.close && B.close(); }catch(e){}
+      try{ if(cerrar && B.close) B.close(); }catch(e){}
       _setBusy(false);
       try{ window.location.reload(); }catch(e){}   // assets locales → _boot detecta pv_snap_pending
     }
-    try{ if(A && A.addListener) _ah = A.addListener('appUrlOpen', function(ev){ if(ev && ev.url && String(ev.url).indexOf('portiv://')===0) finish(); }); }catch(e){}
-    try{ if(B.addListener) _bh = B.addListener('browserFinished', function(){ finish(); }); }catch(e){}
+    try{ if(A && A.addListener) _ah = A.addListener('appUrlOpen', function(ev){ if(ev && ev.url && String(ev.url).indexOf('portiv://')===0) finish(true); }); }catch(e){}
+    try{ if(B.addListener) _bh = B.addListener('browserFinished', function(){ finish(false); }); }catch(e){}
     // iOS puede rechazar presentar el navegador si otra hoja (el paywall) aún se descarta →
     // reintenta unas veces. NO cae a navegación externa (rompería el "todo dentro de la app").
     var _tries=0;
