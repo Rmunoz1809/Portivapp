@@ -9,7 +9,7 @@
 <!-- Sello de la versión web. SUBIRLO en cada deploy (AAAAMMDD-HHMM): al entrar, la web compara
      el suyo con el publicado (2 KB por Range, sin caché) y, si hay uno más nuevo, se recarga una
      vez. GitHub Pages sirve con max-age=600 y antes se veía la versión vieja hasta 10 min. -->
-<meta name="pv-build" content="20261224-1924">
+<meta name="pv-build" content="20261224-1932">
 <script>
 (function(){
   var h = location.hostname;
@@ -14062,7 +14062,7 @@ const PV_CAL = {
     (Array.isArray(c.quarters) ? c.quarters : []).forEach(x => {
       if (!x) return;
       if (x.future) put(+x.y, +x.q, { d: x.date, e: num(x.estimate) });
-      else if (num(x.actual) != null) put(+x.y, +x.q, { a: x.actual, e: num(x.estimate), s: num(x.surprise) });
+      else if (num(x.actual) != null) put(+x.y, +x.q, { a: x.actual, e: num(x.estimate), s: num(x.surprise), p: this._isDate(x.date) ? x.date : null });
     });
     // `at` = el día (local) en que se trajo de Finnhub; un dato que viene de una instantánea
     // de otro día no lo adelanta, para que hoy se pida fresco.
@@ -14093,11 +14093,22 @@ const PV_CAL = {
     if (!r || !r.q) return [];
     const recs = Object.keys(r.q).map(k => { const p = k.split('-'); return Object.assign({ i: (+p[0]) * 4 + (+p[1]) - 1 }, r.q[k]); });
     const anc = recs.filter(x => this._isDate(x.d));
-    const ev = anc.map(x => ({ t: 'e', tk, d: x.d, a: x.a, e: x.e, s: x.s, ap: false }));
+    // Nadie publica dos veces en diez días: si el proveedor repite el reporte con otra etiqueta
+    // fiscal (Micron, Nike y General Mills en octubre de 2026) queda uno, el que trae el resultado.
+    const ev = [];
+    anc.forEach(x => {
+      const o = ev.find(z => Math.abs(this._days(z.d, x.d)) <= 10);
+      if (!o) ev.push({ t: 'e', tk, d: x.d, a: x.a, e: x.e, s: x.s, ap: false });
+      else if (typeof o.a !== 'number' && typeof x.a === 'number') Object.assign(o, { d: x.d, a: x.a, e: x.e, s: x.s });
+    });
     recs.forEach(x => {
       if (this._isDate(x.d) || typeof x.a !== 'number') return;
       const d = this._estDate(x, anc);
       if (!d || d > hoy) return;                     // ya publicado: no puede caer en el futuro
+      // `p` = cierre del trimestre (redondeado a fin de trimestre natural): el reporte cae cerca. Si
+      // no, la etiqueta no casa con las fechas (FedEx cambió su año fiscal y su resultado de
+      // septiembre de 2025 salía en abril de 2026) y es mejor no pintarlo que darle un día falso.
+      if (this._isDate(x.p)) { const k = this._days(x.p, d); if (k < -55 || k > 130) return; }
       // A ≤20 días de una fecha real es el mismo reporte con otra etiqueta fiscal: se le pasa
       // el resultado si aún no lo tenía, y no se duplica.
       const twin = ev.find(o => Math.abs(this._days(o.d, d)) <= 20);
