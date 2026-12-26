@@ -2,8 +2,9 @@
 # El fuente index.html conserva sus comentarios (son la documentación del proyecto); lo que
 # viaja al navegador pesa un 42 % menos en gzip (≈540 KB frente a ≈940 KB) y se parsea antes.
 #
-# REQUISITO ÚNICO (una vez, en GitHub → Settings → Pages): Source = "GitHub Actions".
-# Mientras Pages siga en "Deploy from a branch", este workflow construye pero no publica.
+# GitHub → Settings → Pages está en Source = "GitHub Actions" desde el 25 dic 2026: solo publica este
+# workflow. Si volviera a "Deploy from a branch", cada push publicaría además el repo sin minificar
+# (5.1 MB) y se quedaría la última en terminar.
 name: Publicar Portiv (minificado)
 on:
   push:
@@ -11,7 +12,6 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  actions: read
   pages: write
   id-token: write
 concurrency:
@@ -29,7 +29,7 @@ jobs:
       # Todo lo estático que la app pide en tiempo de ejecución viaja junto al HTML minificado.
       - run: |
           cp -R fonts vendor dist/
-          cp icon.png favicon-32.png og-image.png app-version.json CNAME .nojekyll dist/
+          cp icon.png favicon-32.png og-image.png app-version.json robots.txt sitemap.xml CNAME .nojekyll dist/
           # Las demás páginas (términos, etc.) viajan tal cual; index.html NO: el de dist es el minificado.
           for f in *.html; do [ "$f" != "index.html" ] && cp "$f" dist/; done
           ls -la dist
@@ -42,23 +42,5 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      # Mientras Pages siga en «Deploy from a branch», cada push publica además el repo tal cual
-      # («pages build and deployment») y se queda la que termine la ÚLTIMA: el 24 dic 2026 ganó esa
-      # y la web sirvió 5.1 MB sin minificar. Se espera a que acabe para quedar encima; con
-      # Source = "GitHub Actions" esa publicación no existe y el paso sigue de largo.
-      - name: Esperar la publicación automática de la rama
-        continue-on-error: true
-        timeout-minutes: 5
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for i in $(seq 1 50); do
-            s=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&per_page=30" \
-              --jq '[.workflow_runs[] | select(.path | startswith("dynamic/pages"))][0].status // "ninguna"')
-            echo "$i · $s"
-            if [ "$s" = completed ]; then break; fi
-            if [ "$s" = ninguna ] && [ "$i" -ge 5 ]; then break; fi
-            sleep 5
-          done
       - id: deployment
         uses: actions/deploy-pages@v4
