@@ -9,7 +9,7 @@
 <!-- Sello de la versión web. SUBIRLO en cada deploy (AAAAMMDD-HHMM): al entrar, la web compara
      el suyo con el publicado (2 KB por Range, sin caché) y, si hay uno más nuevo, se recarga una
      vez. GitHub Pages sirve con max-age=600 y antes se veía la versión vieja hasta 10 min. -->
-<meta name="pv-build" content="20261227-1616">
+<meta name="pv-build" content="20261227-1632">
 <script>
 (function(){
   var h = location.hostname;
@@ -57640,6 +57640,8 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
     var url = location.search || '';
     var returned = pending || /snaptrade|success|brokerage/i.test(url);
     try{ localStorage.removeItem('pv_snap_pending'); }catch(e){}
+    // Mientras se confirma la conexión, la pantalla general de avisos espera: si no, saldrían dos.
+    window._pvVuelveDelBroker = !!returned;
     // Volvió del portal sin un error explícito → reconexión desde ESTA cuenta de Portiv: el
     // primer refresh reclama las cuentas que el usuario marcó en su bróker (ver snapRefresh).
     try{
@@ -57661,6 +57663,7 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
     // can retry manually — never leave a silent, frozen spinner.
     var _syncTries=0, _SYNC_MAX=100, _syncToasted=false, _authTries=0;
     var _unavailTries=0;          // reintentos ante fallo transitorio de SnapTrade (429/5xx)
+    var _pushOfrecido=false;      // los avisos se ofrecen una vez por regreso del portal
     var _jumpedToPortfolio=false; // el salto de pestaña al volver del portal va UNA vez
     // El bucle de espera de `sbClient` no tenía tope, a diferencia de sus hermanos
     // (`_authTries<10`, `_syncTries<_SYNC_MAX`). `sbClient` depende del script de supabase-js
@@ -57699,6 +57702,17 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
           // dispositivo; si ya tenía un broker y añade otro, la marca ya está puesta.
           try{ _pvMetaEvent('ConnectBroker', {}, 'pv_meta_broker'); }catch(e){}
           try{ if(typeof showTab==='function') showTab('portfolio'); }catch(e){}
+        }
+        // Broker recién conectado o reconectado → se ofrecen los avisos, después de lo que haya en
+        // pantalla. Una vez por regreso del portal; con la conexión aún caída, no.
+        if(j && !j.unavailable && (!j.connected || j.broken)) window._pvVuelveDelBroker = false;   // no conectó: todo como siempre
+        if(returned && !_pushOfrecido && j && j.connected && !j.broken){
+          _pushOfrecido = true;
+          setTimeout(function(){ try{
+            var _vv = (window._SNAP_INSTITUTIONS||[]).filter(function(i){ return i && !i.disabled && i.name; })
+              .sort(function(a,b){ return (Date.parse(b.createdDate||'')||0) - (Date.parse(a.createdDate||'')||0); });
+            window._pvPush.ofrecerPorBroker(_vv[0] ? String(_vv[0].name) : '');
+          }catch(e){} }, 1500);
         }
         // Alta de IBKR: si la conexión de IBKR ya existe y aún no entrega datos, se abre la hoja
         // con su plazo real (24–48 h) en lugar del toast de «unos minutos». Si el usuario cerró
@@ -64184,6 +64198,7 @@ html body #tab-analizar:has(> #analizar-portfolio-section[style*="none"]) #pvaHe
   'use strict';
 
   var LS_PEDIDO = 'pv_push_preguntado_v1';   // ya se mostró la pantalla de pre-permiso
+  var LS_BROKER = 'pv_push_broker_v1';       // ya se le dijo, al conectar, que los tiene apagados
   var LS_ENV    = 'pv_push_env';
 
   function plugin(){
@@ -64472,12 +64487,20 @@ html body #tab-analizar:has(> #analizar-portfolio-section[style*="none"]) #pvaHe
   // ── Pantalla de pre-permiso ───────────────────────────────────────────────
   // Copy con el valor CONCRETO, no "activa las notificaciones". Sin verde ni rojo:
   // esos dos colores están reservados a datos financieros.
-  function pantallaPrePermiso(){
+  // `broker` (string, puede ir vacío): acaba de conectar su broker, y el motivo es otro: sin
+  // permiso no hay forma de decirle que la conexión se cortó.
+  function pantallaPrePermiso(broker){
+    var deBroker = typeof broker === 'string';
+    var nom = String(broker || '').replace(/[<>&"]/g, '');
     return new Promise(function(resolve){
       window._pvHoja({
         id: 'pvPushGate', z: 14000,
-        titulo: 'Te avisamos qué mueve el mercado antes de que abra',
-        cuerpo: '<p>Cada mañana, el dato económico del día que toca tus posiciones. Al cierre, cómo se movió tu cartera.</p>'
+        titulo: deBroker ? (nom ? _L('Te avisamos si ' + nom + ' se desconecta', 'We’ll tell you if ' + nom + ' disconnects')
+                                : _L('Te avisamos si tu broker se desconecta', 'We’ll tell you if your broker disconnects'))
+          : 'Te avisamos qué mueve el mercado antes de que abra',
+        cuerpo: deBroker ? '<p>' + _L('A veces un broker corta la conexión y tus posiciones dejan de actualizarse. Con los avisos activados te enteras sin tener que abrir Portiv.', 'Sometimes a broker drops the connection and your positions stop updating. With notifications on, you find out without opening Portiv.') + '</p>'
+          + '<p style="font-size:13.5px;color:#5f6d83">' + _L('Incluye el aviso de la mañana y el resumen del cierre. Puedes apagar cada uno en Ajustes.', 'Includes the morning notice and the closing summary. You can turn each one off in Settings.') + '</p>'
+          : '<p>Cada mañana, el dato económico del día que toca tus posiciones. Al cierre, cómo se movió tu cartera.</p>'
           + '<p style="font-size:13.5px;color:#5f6d83">Dos avisos al día como máximo. Puedes apagar cada uno por separado en Ajustes.</p>',
         alCerrar: function(){ resolve(false); },
         botones: [
@@ -64510,8 +64533,9 @@ html body #tab-analizar:has(> #analizar-portfolio-section[style*="none"]) #pvaHe
        sola vez. Se llama desde renderAll(), que corre cuando hay cartera. */
     ofrecerSiToca: function(){
       if (!API.disponible()) return;
-      if (API._ofreciendo) return;      // renderAll corre muchas veces; una sola pantalla
-      try { if (localStorage.getItem(LS_PEDIDO)) return; } catch(e){}
+      if (API._ofreciendo || API._porBroker || window._pvVuelveDelBroker) return;      // renderAll corre muchas veces; una sola pantalla
+      // pv_snap_pending: vuelve del portal y la parte del broker aún no arrancó (renderAll va antes).
+      try { if (localStorage.getItem(LS_PEDIDO) || localStorage.getItem('pv_snap_pending') === '1') return; } catch(e){}
       if (!uid()) return;
       if (!cartera().length) return;                              // nunca en el primer arranque
       // La bandera se pone DESPUÉS de las guardas. Antes se ponía al entrar y el
@@ -64531,6 +64555,45 @@ html body #tab-analizar:has(> #analizar-portfolio-section[style*="none"]) #pvaHe
         });
       }).catch(function(e){ log('ofrecerSiToca', e); })
        .then(function(){ API._ofreciendo = false; }, function(){ API._ofreciendo = false; });
+    },
+
+    /* Acaba de conectar (o reconectar) su broker: es cuando más sentido tiene el permiso. Se
+       ofrece aunque dijera «Ahora no» a la pantalla general, porque el motivo es otro, y sólo
+       al volver del portal: nunca en un arranque normal. 27 dic 2026: 4 de 15 enlazados tenían
+       avisos, y a los demás no se les podía decir que su conexión se había caído. */
+    ofrecerPorBroker: function(nombre){
+      if (!API.disponible() || API._porBroker) return;
+      API._porBroker = true;                      // la pantalla general espera a otra sesión
+      var P = plugin(), vueltas = 0;
+      listeners();
+      var ocupado = function(){
+        return document.hidden || API._ofreciendo || !!window._pvGateBusy || !uid()
+          || !!document.querySelector('.as-overlay.open, .as-overlay.closing, #pqOverlay.open, #portivPaywall.open, #pvProWall');
+      };
+      // Nada se abre encima de otra hoja (la espera de IBKR sale en este mismo momento): se
+      // espera a que la cierre, hasta 5 min. Dos vueltas libres seguidas para no colarse entre dos.
+      var libres = 0;
+      (function espera(){
+        if (ocupado()) libres = 0; else libres++;
+        if (libres < 2) { if (vueltas++ < 500) setTimeout(espera, 600); return; }
+        P.checkPermissions().then(function(r){
+          var e = (r && r.receive) || '';
+          if (e === 'granted') { P.register(); return; }
+          if (e === 'denied') {                   // iOS ya no deja preguntar: sólo queda Ajustes. Una vez.
+            try { if (localStorage.getItem(LS_BROKER)) return; localStorage.setItem(LS_BROKER, '1'); } catch(_){}
+            hojaApagadas(); return;
+          }
+          if (!/^prompt/.test(e)) return;
+          return pantallaPrePermiso(String(nombre || '')).then(function(acepta){
+            try { localStorage.setItem(LS_PEDIDO, '1'); } catch(_){}
+            if (!acepta) return;
+            return P.requestPermissions().then(function(res){
+              if (res && res.receive === 'granted') { P.register(); showToast(_L('Avisos activados', 'Notifications on'), 'var(--green)'); }
+              API.pintaFila();
+            });
+          });
+        }).catch(function(e){ log('ofrecerPorBroker', e); });
+      })();
     },
 
     /* Snapshot de la cartera para el servidor: SÓLO pesos, nunca dinero.
@@ -64623,19 +64686,22 @@ html body #tab-analizar:has(> #analizar-portfolio-section[style*="none"]) #pvaHe
         });
       }
       if (p === 'denied') {
-        var mac = /Macintosh/.test(navigator.userAgent) && !(navigator.maxTouchPoints > 1);
-        window._pvHoja({
-          id:'pvPushOff', z:14000, titulo:_L('Los avisos están apagados', 'Notifications are off'),
-          cuerpo:'<p>' + (mac ? _L('Enciéndelos en Ajustes del Sistema → Notificaciones → Portiv.', 'Turn them on in System Settings → Notifications → Portiv.')
-                              : _L('Este dispositivo no deja que Portiv te avise. Enciéndelos en sus ajustes: Notificaciones → Permitir notificaciones.', 'This device does not let Portiv notify you. Turn them on in its settings: Notifications → Allow Notifications.')) + '</p>',
-          botones: mac ? [ { txt:_L('Entendido', 'Got it') } ]
-            : [ { txt:_L('Ahora no', 'Not now'), cls:'as-cancel' }, { txt:_L('Abrir ajustes', 'Open settings'), al:function(cerrar){ cerrar(function(){ try { location.href = 'app-settings:'; } catch(e){} }); } } ]
-        });
+        hojaApagadas();
         return;
       }
       preferencias();
     });
   };
+  function hojaApagadas(){
+    var mac = /Macintosh/.test(navigator.userAgent) && !(navigator.maxTouchPoints > 1);
+    window._pvHoja({
+      id:'pvPushOff', z:14000, titulo:_L('Los avisos están apagados', 'Notifications are off'),
+      cuerpo:'<p>' + (mac ? _L('Enciéndelos en Ajustes del Sistema → Notificaciones → Portiv.', 'Turn them on in System Settings → Notifications → Portiv.')
+                          : _L('Este dispositivo no deja que Portiv te avise. Enciéndelos en sus ajustes: Notificaciones → Permitir notificaciones.', 'This device does not let Portiv notify you. Turn them on in its settings: Notifications → Allow Notifications.')) + '</p>',
+      botones: mac ? [ { txt:_L('Entendido', 'Got it') } ]
+        : [ { txt:_L('Ahora no', 'Not now'), cls:'as-cancel' }, { txt:_L('Abrir ajustes', 'Open settings'), al:function(cerrar){ cerrar(function(){ try { location.href = 'app-settings:'; } catch(e){} }); } } ]
+    });
+  }
   function preferencias(){
     API.leerPreferencias().then(function(pref){
       var am = !pref || pref.opt_in_am !== false;
