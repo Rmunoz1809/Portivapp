@@ -46,18 +46,26 @@ export async function notifyBrokenBroker(
       .eq("user_id", userId);
     const devices = (rows ?? []) as { token: string; environment: "sandbox" | "production" }[];
 
+    // Sin dispositivos no se avisó a nadie: no se sella. Antes quedaba como «avisado» y, si la
+    // persona activaba las notificaciones después, seguía sin enterarse hasta 72 h más.
+    if (!devices.length) {
+      console.warn("[broker-alert] conexión caída y SIN dispositivo al que avisar:", userId, brokerName ?? "");
+      return 0;
+    }
+
     // Se sella ANTES de enviar: si el envío falla a medias, el siguiente intento no debe
     // convertirse en una ráfaga de avisos repetidos. Un aviso perdido lo recupera el cron.
     await admin
       .from("profiles")
       .update({ snaptrade_broken_notified_at: new Date().toISOString() })
       .eq("id", userId);
-    if (!devices.length) return 0;
 
     const nombre = (brokerName ?? "").trim();
     const titulo = nombre ? `Reconecta ${nombre}` : "Reconecta tu broker";
-    const cuerpo = (nombre ? `${nombre} dejó` : "Tu broker dejó") +
-      " de enviar datos a Portiv. Toca para renovar el permiso en un minuto: no pierdes tu historial.";
+    // IBKR no se renueva «en un minuto»: hace falta un Token nuevo de su web. La app lo explica.
+    const cuerpo = (nombre ? `${nombre} dejó` : "Tu broker dejó") + (/interactive\s*brokers|ibkr/i.test(nombre)
+      ? " de enviar datos a Portiv: su Token caducó o cambió. Toca y te enseñamos a renovarlo. No pierdes tu historial."
+      : " de enviar datos a Portiv. Toca para renovar el permiso en un minuto: no pierdes tu historial.");
 
     let enviados = 0;
     for (const d of devices) {
@@ -110,10 +118,16 @@ export async function rememberBrokers(admin: SupabaseClient, userId: string, con
       slug: c?.brokerage?.slug ?? null, name: c?.brokerage?.display_name ?? c?.brokerage?.name ?? null,
       type: c?.type ?? null, disabled: c?.disabled === true, connected_at: c?.created_date ?? null,
       last_seen: now, ended_at: null,
+      // Cuándo se cayó: sin esta fecha no se distingue un fallo general de un token caducado.
+      disabled_at: c?.disabled === true ? (c?.disabled_date ?? null) : null,
     }));
     if (rows.length) {
       const { error } = await admin.from("broker_connections").upsert(rows, { onConflict: "connection_id" });
       if (error) { console.warn("[broker-alert] no se pudo apuntar el bróker:", error.message); return; }
+      // La última caída se conserva aunque luego la reconecten (disabled_at vuelve a NULL).
+      for (const r of rows) if (r.disabled_at) {
+        await admin.from("broker_connections").update({ last_disabled_at: r.disabled_at }).eq("connection_id", r.connection_id);
+      }
     }
     let q = admin.from("broker_connections").update({ ended_at: now }).eq("user_id", userId).is("ended_at", null);
     if (rows.length) q = q.not("connection_id", "in", `(${rows.map((r) => `"${r.connection_id}"`).join(",")})`);
