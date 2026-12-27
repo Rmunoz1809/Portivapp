@@ -9,7 +9,7 @@
 <!-- Sello de la versión web. SUBIRLO en cada deploy (AAAAMMDD-HHMM): al entrar, la web compara
      el suyo con el publicado (2 KB por Range, sin caché) y, si hay uno más nuevo, se recarga una
      vez. GitHub Pages sirve con max-age=600 y antes se veía la versión vieja hasta 10 min. -->
-<meta name="pv-build" content="20261227-1637">
+<meta name="pv-build" content="20261227-1647">
 <script>
 (function(){
   var h = location.hostname;
@@ -22021,29 +22021,27 @@ if (typeof window !== 'undefined') window.portfolioTickerHash = portfolioTickerH
 
    Ahora manda sólo el JS, que sí conoce la estructura real de cada pestaña.
 
-   INVARIANTE QUE NO SE TOCA: el bloque navy de cabecera nunca cambia de
-   opacidad. Si se funde, por debajo asoma el fondo claro de la página y
-   aparece la franja blanca entre la barra superior y el contenido — el bug que
-   costó cinco intentos cerrar. El navy se queda fijo, opaco, y sólo cambia de
-   alto y de texto; el movimiento lo llevan los bloques de DEBAJO (que entran
-   desde arriba, tapando: un translate negativo nunca deja hueco) y el
-   contenido de DENTRO del navy, que va sobre fondo navy opaco.            */
+   v10 (27-dic-2026) — SIN CAÍDA. Hasta aquí el título bajaba 9 px y cada bloque 12 px, en
+   600 ms y escalonados, mientras el navy saltaba de alto en un fotograma: se veía la pantalla
+   «soltarse» hacia abajo en cada cambio de pestaña. Ahora, como en una app nativa:
+     · El navy es UNA superficie que comparten las seis pestañas: su borde inferior viaja del
+       alto que se veía al alto nuevo (_pvHeadMorph), sin pasarse y sin rebote.
+     · El contenido aparece YA en su sitio: sólo un fundido corto, todo a la vez. Nada se
+       desplaza y nada espera turno.
+   Ni un alto, margen o posición se anima: nada obliga a recolocar la página a mitad.
+
+   INVARIANTE QUE NO SE TOCA: el navy nunca cambia de opacidad. Si se funde, asoma el fondo
+   claro de la página: la franja blanca entre la barra superior y el contenido.            */
 var PV_MOTION = {
-  dur: 600,      // duración de cada bloque
-  step: 80,      // desfase entre bloques consecutivos
-  maxStep: 4,    // a partir del 5.º bloque ya no se acumula retardo: la cola
-                 // de una pestaña larga no puede tardar segundos en aparecer
-  dist: 12,      // recorrido vertical de los bloques de contenido
-  distHead: 9,   // recorrido del contenido dentro del navy
-  ease: 'cubic-bezier(.33,1,.68,1)',
-  // En pantalla ancha (iPad y escritorio) caben tres o cuatro bloques a la vez,
-  // así que el mismo escalonado que en el móvil se lee como una página que
-  // tarda en cargar: se ve medio lienzo vacío mientras la cola entra. Mismo
-  // gesto, más apretado.
-  // Escritorio (2026-09-26): 460 ms + 55 ms de escalonado dejaban la pestaña ~0,6 s
-  // "llegando". Con ratón y pantalla grande se lee como lentitud, no como suavidad:
-  // ahora entra en ~0,3 s y con menos recorrido — mismo gesto, más ágil.
-  wide: { dur: 280, step: 30, maxStep: 3, dist: 8, distHead: 6 }
+  head: 260,     // viaje del borde del navy
+  /* Su curva es PVM.easeIO, la de los cambios de estado, y no la de las entradas: aquélla hace
+     la mitad del viaje en 40 ms y arrastra ~100 ms de cola lenta, que en 250 px se ve como si la
+     cabecera se soltara al llegar. Ésta aterriza en la mitad de tiempo y se para. */
+  headEase: 'cubic-bezier(.65,0,.35,1)',
+  dur: 180,      // fundido del contenido
+  step: 0, maxStep: 0, dist: 0, distHead: 0,   // sin escalonado ni recorrido
+  ease: 'cubic-bezier(.22,1,.36,1)',           // la curva de la app (PVM.ease)
+  wide: { head: 240, dur: 150, step: 0, maxStep: 0, dist: 0, distHead: 0 }
 };
 
 /* ¿Interfaz ancha (escritorio / ventana de Mac)? La misma frontera que el CSS
@@ -22074,9 +22072,10 @@ function _pvIsPainted(el){
 function _pvSlideIn(el, delay, dist, fade, dur){
   try {
     if (el._pvAnim) { try { el._pvAnim.cancel(); } catch(e){} }
-    var from = { transform: 'translateY(-' + dist + 'px)' };
-    var to   = { transform: 'translateY(0)' };
+    var from = {}, to = {};
+    if (dist) { from.transform = 'translateY(-' + dist + 'px)'; to.transform = 'translateY(0)'; }
     if (fade !== false) { from.opacity = 0; to.opacity = 1; }
+    if (!dist && fade === false) return;      // ni se mueve ni se funde: ya está en su sitio
     el._pvAnim = el.animate([from, to],
       { duration: dur || PV_MOTION.dur, delay: delay,
         easing: PV_MOTION.ease, fill: 'backwards' }
@@ -22084,70 +22083,147 @@ function _pvSlideIn(el, delay, dist, fade, dur){
   } catch(e){}
 }
 
-function _pvTabEnter(pg){
-  if (!pg || !pg.animate || _pvReducedMotion()) return;
-  var M = PV_MOTION;
-  if (window.innerWidth >= 900) {
-    M = { dur: M.wide.dur, step: M.wide.step, maxStep: M.wide.maxStep,
-          dist: M.wide.dist || M.dist, distHead: M.wide.distHead || M.distHead, ease: M.ease };
-  }
-
-  /* Ancla navy de cada pestaña (Seguimiento: .pwl-hero). Ajustes no tiene clase
-     propia para su cabecera: se cae al primer bloque que pinte (dentro de
-     .set-wrap, que es un envoltorio y no la cabecera). */
+/* Cabecera navy de una pestaña. Ajustes no tiene clase propia para la suya: es el primer
+   bloque que pinta dentro de .set-wrap. */
+function _pvTabNavy(pg){
+  if (!pg) return null;
   var navy = pg.querySelector('.pva-hero, .pwl-hero, .pvp-hero, .sn-header, .research-search-bar, .ai-chat-header, .pvia-hero, .pvph-hero, .stitch-header-left');
   if (!navy) {
     var c0 = pg.firstElementChild;
     while (c0 && !_pvIsPainted(c0)) c0 = c0.nextElementSibling;
     navy = (c0 && c0.classList && c0.classList.contains('set-wrap')) ? c0.firstElementChild : c0;
   }
-  if (!navy) return;
+  return navy || null;
+}
 
-  /* Bloques a animar: desde el navy hacia la raíz de la pestaña y, en cada
-     nivel, todo lo que va DESPUÉS de él. Ese recorrido da exactamente el orden
-     visual de arriba abajo, así que el escalonado sale solo y funciona igual
-     tenga la pestaña sus bloques sueltos o envueltos. */
-  var targets = [];
-  for (var n = navy; n && n !== pg; n = n.parentElement) {
-    for (var sib = n.nextElementSibling; sib; sib = sib.nextElementSibling) {
-      if (_pvIsPainted(sib)) targets.push(sib);
+/* Dónde está AHORA el borde inferior del navy, en píxeles de ventana. Se llama antes de cambiar
+   de pestaña. A medio viaje cuenta el borde que se ve, no el final: así, tocar otra pestaña a
+   toda prisa sigue desde ahí y no da un salto. Con la página bajada, el borde es el de la barra. */
+function _pvNavyEdge(){
+  var y = 0;
+  try {
+    var tb = document.querySelector('.m-topbar');
+    if (tb && _pvIsPainted(tb)) y = tb.getBoundingClientRect().bottom;
+    var pg = document.querySelector('.page.active'), navy = _pvTabNavy(pg);
+    if (navy && _pvIsPainted(navy)) {
+      y = Math.max(y, navy.getBoundingClientRect().bottom + (navy._pvSkin ? navy._pvSkin.left() : 0));
     }
-  }
+  } catch(e){}
+  return y;
+}
 
-  /* Se ordena por posición REAL en pantalla, no por orden en el DOM. En Ajustes
-     los bloques no salen en el orden en que están escritos —la tarjeta de
-     conexión de bróker se pinta la primera y en el marcado va la octava—, así
-     que escalonar por orden de documento repartía los retardos a saltos: el
-     primer bloque bajo la cabecera era de los últimos en entrar y, durante ese
-     cuarto de segundo, entre el navy y el primer contenido no había más que
-     fondo vacío. Ordenar por `top` da el escalonado que se ve: de arriba abajo,
-     sea cual sea el orden del marcado. */
-  targets.sort(function(a, b){
-    var ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
-    return (ra.top - rb.top) || (ra.left - rb.left);
-  });
+/* El navy como una sola superficie: su borde viaja de `from` (px de ventana) a su sitio.
+   La cabecera mide ya lo que va a medir: no se anima ningún alto y nada se recoloca.
+     · Crece: se descubre por su propio borde (clip-path), fondo y texto a la vez. Si creciera
+       sólo el fondo, el texto blanco flotaría un instante sobre la página clara.
+     · Encoge: un panel DENTRO de la cabecera y detrás de su contenido (z-index -1 con isolation)
+       prolonga el azul hasta donde estaba y se recoge con transform. */
+function _pvHeadMorph(navy, from, dur){
+  try {
+    if (navy._pvSkin) navy._pvSkin.end();
+    var r = navy.getBoundingClientRect(), cs = getComputedStyle(navy);
+    from = Math.max(from, r.top);                       // nunca por encima de la propia cabecera
+    var d = from - r.bottom;                            // > 0 encoge · < 0 crece
+    if (Math.abs(d) < 1 || !r.height) return;
+    if (/^rgba\(.*, 0\)$|^transparent$/.test(cs.backgroundColor)) return;   // no es una superficie pintada
+    var opt = { duration: dur, easing: PV_MOTION.headEase, fill: 'backwards' }, a = null;
+    // Lo que le falta al borde para llegar a su sitio, en px, en este instante.
+    var left = function(){ try { var p = a.effect.getComputedTiming().progress; return p == null ? 0 : d * (1 - p); } catch(e){ return 0; } };
+    if (d < 0) {
+      var rd = ' round 0 0 ' + cs.borderBottomRightRadius + ' ' + cs.borderBottomLeftRadius + ')';
+      a = navy.animate([{ clipPath: 'inset(0 0 ' + (-d) + 'px 0' + rd }, { clipPath: 'inset(0 0 0px 0' + rd }], opt);
+      var grow = navy._pvSkin = { left: left, end: function(){ if (navy._pvSkin === grow) navy._pvSkin = null; a.onfinish = a.oncancel = null; try { a.cancel(); } catch(e){} } };
+      a.onfinish = a.oncancel = grow.end;
+      return;
+    }
+    var pad = d, clip = document.createElement('span'), panel = document.createElement('span');
+    clip.setAttribute('aria-hidden', 'true');
+    clip.style.cssText = 'position:absolute;left:0;right:0;top:0;bottom:' + (-pad) + 'px;margin:0;padding:0;overflow:hidden;pointer-events:none;z-index:-1;display:block';
+    panel.style.cssText = 'position:absolute;left:0;right:0;top:' + (-pad - 4) + 'px;bottom:' + pad + 'px;display:block;will-change:transform;background:' + cs.backgroundColor +
+      ';border-radius:0 0 ' + cs.borderBottomRightRadius + ' ' + cs.borderBottomLeftRadius;
+    clip.appendChild(panel);
+    var st = navy.style, old = ['background', 'isolation', 'position'].map(function(k){ return [k, st.getPropertyValue(k), st.getPropertyPriority(k)]; });
+    var done = false, mo = null, t = 0;
+    var skin = navy._pvSkin = { clip: clip, left: left, end: function(){
+      if (done) return; done = true;
+      clearTimeout(t); if (mo) mo.disconnect();
+      old.forEach(function(o){ if (o[1]) st.setProperty(o[0], o[1], o[2]); else st.removeProperty(o[0]); });
+      if (clip.parentNode) clip.parentNode.removeChild(clip);
+      if (navy._pvSkin === skin) navy._pvSkin = null;
+    } };
+    if (cs.position === 'static') st.setProperty('position', 'relative', 'important');
+    st.setProperty('isolation', 'isolate', 'important');
+    st.setProperty('background', 'transparent', 'important');
+    navy.appendChild(clip);
+    a = panel.animate([{ transform: 'translateY(' + d + 'px)' }, { transform: 'translateY(0)' }], opt);
+    a.onfinish = a.oncancel = skin.end;
+    t = setTimeout(skin.end, dur + 250);                // red: el navy nunca se queda sin su fondo
+    // Si un repintado se lleva el panel, el fondo vuelve antes de que se pinte ese fotograma.
+    if (window.MutationObserver) { mo = new MutationObserver(function(){ if (clip.parentNode !== navy) skin.end(); }); mo.observe(navy, { childList: true }); }
+  } catch(e){ try { if (navy._pvSkin) navy._pvSkin.end(); } catch(_){} }
+}
 
-  targets.forEach(function(el, i){
-    /* El PRIMER bloque —el de más arriba— no se funde, sólo se desplaza. Es el
-       único que monta sobre la curva del navy mientras entra: si además fuera
-       translúcido, durante esos milisegundos se vería el navy a través de la
-       tarjeta y la cabecera aparecería con una banda gris cruzándola. Y es
-       también el que rellena el hueco justo debajo de la cabecera, así que
-       tiene que estar opaco desde el primer fotograma. Los de abajo entran
-       sobre el fondo de la página, donde el fundido no puede teñir nada. */
-    _pvSlideIn(el, Math.min(i, M.maxStep) * M.step, M.dist, i > 0, M.dur);
-  });
-  /* El navy no se mueve ni se funde: entra su contenido (título, fecha,
-     buscador), que va sobre fondo navy opaco y por tanto puede fundirse sin
-     dejar ver nada por debajo. */
-  var kids = navy.children;
-  for (var j = 0; j < kids.length; j++) {
-    if (_pvIsPainted(kids[j])) _pvSlideIn(kids[j], 0, M.distHead, true, M.dur);
+/* Entrada de pestaña. `from`: borde del navy que se estaba viendo (_pvNavyEdge); sin él —vuelta
+   de la ficha al análisis, dentro de la misma pestaña— sólo se funde el contenido. */
+function _pvTabEnter(pg, from){
+  if (!pg || !pg.animate || _pvReducedMotion()) return;
+  var M = PV_MOTION, W = _pvWideUI() ? M.wide : M;
+  var navy = _pvTabNavy(pg);
+  if (!navy) return;
+  /* La vuelta al análisis (pvMovAnalisisJs) llama otra vez en el mismo gesto, ya con la vista
+     buena a la vista: completa la entrada en curso, no empieza otra. */
+  var again = from == null && window._pvTabPg === pg && performance.now() - (window._pvTabT || -1e4) < 120;
+  if (again) from = window._pvTabFrom;
+  else { window._pvTabT = performance.now(); window._pvTabPg = pg; window._pvTabFrom = from; }
+
+  /* Lo que el navy toca en su viaje nace opaco: una tarjeta blanca a media opacidad sobre el azul
+     se ve gris. El resto se funde. Un bloque más alto que la pantalla se decide por sus partes. */
+  var nr = navy.getBoundingClientRect(), vh = window.innerHeight || 900,
+      sweep = Math.max(nr.bottom, from == null ? 0 : from), list = [];
+  function add(el, deep){
+    if (!_pvIsPainted(el)) return;
+    var r = el.getBoundingClientRect();
+    if (r.top >= vh) return;                              // bajo el pliegue no lo ve nadie
+    if (r.top < sweep && r.bottom > nr.top) {
+      if (deep < 4 && r.height > vh * .8) Array.prototype.forEach.call(el.children, function(c){ add(c, deep + 1); });
+      return;
+    }
+    list.push(el);
   }
+  for (var n = navy; n && n !== pg; n = n.parentElement) {
+    for (var sib = n.nextElementSibling; sib; sib = sib.nextElementSibling) add(sib, 0);
+  }
+  var skin = navy._pvSkin && navy._pvSkin.clip;           // el fondo del navy jamás se funde
+  Array.prototype.forEach.call(navy.children, function(k){ if (k !== skin && _pvIsPainted(k)) list.push(k); });
+  if (!again && from != null) _pvHeadMorph(navy, from, W.head);
+  list.forEach(function(el){
+    if (again && el._pvAnim && el._pvAnim.playState === 'running') return;
+    _pvSlideIn(el, 0, 0, true, W.dur);
+  });
+}
+
+/* Las entradas en CSS de lo de dentro (la bienvenida de Portiv IA) vuelven a empezar cada vez que
+   su pestaña pasa de display:none a verse. Al cambiar de pestaña se dan por hechas: el contenido
+   ya se está fundiendo en su sitio. Las que no acaban (el punto «En línea») no se tocan. */
+function _pvTabSettle(pg){
+  try {
+    if (!pg || !pg.getAnimations || _pvReducedMotion()) return;
+    pg.getAnimations({ subtree: true }).forEach(function(a){
+      if (!a.animationName || !a.effect) return;          // sólo animaciones de CSS
+      if (a.effect.getTiming().iterations !== Infinity) a.finish();
+    });
+  } catch(e){}
 }
 if (typeof window !== 'undefined') { window._pvTabEnter = _pvTabEnter; window._pvReducedMotion = _pvReducedMotion; }
 
 function showTab(name) {
+  // Antes de tocar una sola clase: dónde está el borde del navy y si la pestaña ya estaba
+  // abierta arriba del todo (volver a tocarla no debe parpadear).
+  const _navyY = _pvNavyEdge();
+  const _pgWas = document.querySelector('.page.active');
+  const _barWas = !document.body.classList.contains('chat-active');
+  const _same = !!_pgWas && _pgWas.id === 'tab-' + name && name !== 'analizar' && (window.scrollY || 0) < 2 && _pgWas.scrollTop < 2;
+  window._pvTabSame = _same;
   document.body.classList.toggle('chat-active', name==='aianalyst');
   document.querySelectorAll('.tab').forEach((t,i)=>t.classList.toggle('active',['portfolio','noticias','watchlist','analizar','aianalyst','settings'][i]===name));
   document.querySelectorAll('.nav-link[data-nav]').forEach(a=>a.classList.toggle('is-active', a.dataset.nav===name));
@@ -22176,7 +22252,12 @@ function showTab(name) {
     // Entrada de la pestaña — la implementación y el porqué, en MOTION v7 (arriba).
     // Va aquí, con .active ya puesto y el scroll en 0, para que las medidas de
     // _pvIsPainted() sean las definitivas.
-    try { _pvTabEnter(pg); } catch(e){}
+    try {
+      if (!_same) { _pvTabEnter(pg, _navyY); _pvTabSettle(pg); requestAnimationFrame(() => _pvTabSettle(pg)); }
+      // Portiv IA no lleva la barra de marca: al volver, el logo y los botones se funden como el resto.
+      if (!_barWas && name !== 'aianalyst' && !_pvReducedMotion())
+        document.querySelectorAll('.m-topbar > *').forEach(k => { if (_pvIsPainted(k)) _pvSlideIn(k, 0, 0, true, PV_MOTION.dur); });
+    } catch(e){}
     try { if (typeof bindPeriodBtns==='function') bindPeriodBtns(); } catch(e){}
     try { if (typeof _pvSyncActivePeriod==='function') requestAnimationFrame(_pvSyncActivePeriod); } catch(e){}
     requestAnimationFrame(() => pg.classList.add('visible'));
@@ -54445,7 +54526,7 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
     };
 
     // 1 · Entrada de la pestaña
-    P.enter($$('.pvs-nw-hid, .pvs-nw-upd'), { from:'above', delay:D, step:0, rise: desk ? 5 : 7, dur: desk ? 280 : 600, easing:'cubic-bezier(.33,1,.68,1)' });
+    P.enter($$('.pvs-nw-hid, .pvs-nw-upd'), { from:'fade', delay:D, step:0, dur: desk ? 150 : 180 });
 
     // 2 · La destacada crece (en el celular la tarjeta es la historia; en escritorio, la entera)
     const g = $1(desk ? '.pvs-nw-feat' : '.pvs-nw-story');
@@ -54802,8 +54883,8 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
     const fade = (els, d) => els.filter(P.painted).forEach((el, i) => { try { el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: t.dur, delay: d + i * 30, easing: P.ease, fill: 'backwards' }); } catch(e){} });
     const pop = (els, d) => els.filter(P.painted).forEach((el, i) => { try { el.animate([{ opacity: 0, transform: 'scale(.35)' }, { opacity: 1, transform: 'none' }], { duration: t.dur, delay: d + i * 40, easing: P.ease, fill: 'backwards' }); } catch(e){} });
     // Entrada de pestaña: las medidas de MOTION v7 (más cortas en pantalla ancha).
-    const M = P.wide() ? { dur: 280, step: 30, max: 3, dist: 8, head: 6 } : { dur: 600, step: 80, max: 4, dist: 12, head: 9 };
-    P.enter($$('.pvs-an-hero > *'), { from: 'above', rise: M.head, delay: D, step: 0, dur: M.dur, easing: EASE7 });
+    const M = P.wide() ? { dur: 150, step: 0, max: 0, dist: 0 } : { dur: 180, step: 0, max: 0, dist: 0 };
+    P.enter($$('.pvs-an-hero > *'), { from: 'fade', delay: D, step: 0, dur: M.dur, easing: EASE7 });
     const ar = app.getBoundingClientRect();
     const secs = $$('.pvs-an-sec');
     const shown = secs.filter(s => P.painted(s) && s.getBoundingClientRect().top < ar.bottom - 4);
@@ -55106,7 +55187,7 @@ html.app-locked #pvSlidesOv.pvs-first{ visibility:visible !important; }
 
     // 1) Cabecera navy: su contenido baja desde arriba, escalonado.
     const hd = stage.querySelector('.pvs-ac-hd');
-    if (hd) P.enter(hd.children, { from: 'above', rise: P.wide() ? 6 : 9, step: 50, delay: D0 });
+    if (hd) P.enter(hd.children, { from: 'fade', dur: 180, step: 0, delay: D0 });
 
     // 2) Bloques: los que se ven entran escalonados; los de debajo, con el scroll.
     const blocks = Array.prototype.slice.call(app.querySelectorAll('.pvs-ac-b'));
@@ -69009,6 +69090,9 @@ html body.dark-theme .pvm-skel {
     if (reduced()) return;
     op = op || {};
     var t = T(), els = list(nodes).filter(painted);
+    /* La pestaña se acaba de abrir y su contenido aparece en su sitio, todo a la vez: lo de
+       dentro entra igual (fundido corto), sin filas que suben ni escalonado. */
+    if (performance.now() - (window._pvTabT || -1e4) < 200 && els[0] && els[0].closest('.page')) op = { from: 'fade', step: 0, dur: 180 };
     var dur = op.dur || t.dur, step = op.step != null ? op.step : t.step,
         max = op.max != null ? op.max : t.max, rise = op.rise != null ? op.rise : t.rise,
         delay = op.delay || 0, from = op.from || 'below';
@@ -69885,11 +69969,11 @@ html body #tab-portfolio .pvmp-pre { opacity:0; }
      con fundido y un turno después. Desde 1100 px #pvphRow pinta y ya la anima MOTION v7. */
   function tabEnter(){
     var row = $('pvphRow'), slide = window._pvSlideIn, M = window.PV_MOTION;
-    if (!row || !can() || typeof slide !== 'function' || !M || getComputedStyle(row).display !== 'contents') return;
+    if (!row || !can() || window._pvTabSame || typeof slide !== 'function' || !M || getComputedStyle(row).display !== 'contents') return;
     var W = (window.innerWidth >= 900 && M.wide) ? M.wide : M;
     var rend = row.querySelector('.pvph-rend'), dist = $('assetDistCard');
-    if (painted(rend)) slide(rend, 0, W.dist || M.dist, false, W.dur || M.dur);
-    if (painted(dist)) slide(dist, W.step || M.step, W.dist || M.dist, true, W.dur || M.dur);
+    var y = Math.max(window._pvTabFrom || 0, ($('pvphHero') || row).getBoundingClientRect().bottom);
+    [rend, dist].forEach(function(el){ if (painted(el) && el.getBoundingClientRect().top >= y) slide(el, 0, 0, true, W.dur || M.dur); });
   }
   // showTab quita y pone .active en el mismo gesto: hay entrada si algún registro venía sin ella.
   new MutationObserver(function(recs){
@@ -70862,6 +70946,7 @@ html body #tab-watchlist #wlCards .pwl-ebtn:focus-visible { outline: 2px solid v
      después de _pvTabEnter, que acaba de crear la animación de #wlCards. Cubre las aperturas
      que el observador de clase no ve (showTab sobre la misma pestaña, cambio de idioma). */
   function tabJustEntered(){
+    if (!window._pvTabSame && performance.now() - (window._pvTabT || -1e4) < 80) return true;
     var a = box._pvAnim;
     try { return !!a && a.playState !== 'finished' && a.playState !== 'idle' && (a.currentTime == null || a.currentTime < 80); }
     catch(e){ return false; }
@@ -71662,7 +71747,7 @@ html body .px-kpm.open .box > .x { animation:pvmFade var(--pvm-in) var(--pvm-eas
   function loadingEnter(pv){
     var l = $('researchLoading'), bar = document.querySelector('#pvaHero .research-search-bar');
     typing(l);
-    if (pv === 'stock' && bar && P.painted(bar) && !busy(bar)) P.enter(bar, { from: 'above', rise: P.wide() ? 6 : 9 });
+    if (pv === 'stock' && bar && P.painted(bar) && !busy(bar)) P.enter(bar, { from: 'fade', dur: 180 });
     if (l && !busy(l)) P.enter(l, {});
   }
   /* La ficha entra como una vista nueva: el contenido del navy desde arriba (el navy no se
@@ -71673,7 +71758,7 @@ html body .px-kpm.open .box > .x { animation:pvmFade var(--pvm-in) var(--pvm-eas
     if (!R) return;
     V.enterT = now(); V.scoreTk = ''; V.qualTk = ''; V.panes = {}; V.fills = {};   // otra apertura: todo llega de nuevo
     var head = R.querySelector('.ra-header');
-    if (head) P.enter(slice(head.children).filter(P.painted), { from: 'above', rise: P.wide() ? 6 : 9, step: 50 });
+    if (head) P.enter(slice(head.children).filter(P.painted), { from: 'fade', dur: 180, step: 0 });
     arrive([R.querySelector('.ra-chart-card'), R.querySelector('.ra-side'), R.querySelector('.ra-metrics4'), $('r-analysis-card'), $('stockLockWrap')].filter(Boolean), 40);
     var card = R.querySelector('.ra-rating-pro');
     if (card) seen(card, function(){
