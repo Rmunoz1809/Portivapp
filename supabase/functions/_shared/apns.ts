@@ -57,6 +57,8 @@ export type Envio = {
   /** Título largo del evento. El cliente lo usa para posicionar el calendario. */
   tituloEvento?: string;
   collapseId?: string;
+  /** Hasta cuándo guarda Apple el aviso si el teléfono está apagado. Por defecto, 3 h. */
+  caducaMs?: number;
 };
 
 export type Resultado =
@@ -85,7 +87,7 @@ export async function enviarPush(e: Envio): Promise<Resultado> {
     "apns-topic": APNS_TOPIC,
     "apns-push-type": "alert",
     "apns-priority": "10",
-    "apns-expiration": String(Math.floor(Date.now() / 1000) + 3 * 3600),
+    "apns-expiration": String(Math.floor((e.caducaMs ?? Date.now() + 3 * 3600_000) / 1000)),
     "content-type": "application/json",
   };
   if (e.collapseId) headers["apns-collapse-id"] = e.collapseId.slice(0, 64);
